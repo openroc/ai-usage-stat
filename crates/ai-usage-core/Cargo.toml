@@ -1,0 +1,18 @@
+[package]
+name = "ai-usage-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Collectors, cache and reporting for local AI agent usage statistics."
+
+[dependencies]
+rusqlite = { workspace = true }
+zstd = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+chrono = { workspace = true }
+dirs = { workspace = true }
+
+[[bin]]
+name = "ai-usage-cli"
+path = "src/bin/ai-usage-cli.rs"

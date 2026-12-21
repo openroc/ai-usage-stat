@@ -1,0 +1,112 @@
+//! Where each agent keeps its data, and where our own cache lives.
+
+use std::path::{Path, PathBuf};
+
+use crate::model::Agent;
+
+#[derive(Clone, Debug)]
+pub struct Paths {
+    pub home: PathBuf,
+    pub data_dir: PathBuf,
+    pub opencode_db: PathBuf,
+    pub dsh_sessions: PathBuf,
+    pub dsh_price_book: PathBuf,
+    pub mcode_db: PathBuf,
+    pub pi_sessions: PathBuf,
+    pub hermes_db: PathBuf,
+    pub hermes_price_book: PathBuf,
+    pub claude_projects: PathBuf,
+    pub openclaude_projects: PathBuf,
+    pub qclaw_agents: PathBuf,
+    pub codewhale_sessions: PathBuf,
+    pub qwen_projects: PathBuf,
+    pub cache_db: PathBuf,
+}
+
+impl Paths {
+    pub fn detect() -> Paths {
+        let home = dirs::home_dir().unwrap_or_else(|| PathBuf::from("."));
+        let data_dir = dirs::data_local_dir()
+            .or_else(dirs::data_dir)
+            .unwrap_or_else(|| home.join(".local").join("share"));
+        let local = dirs::data_local_dir().unwrap_or_else(|| data_dir.clone());
+        Paths {
+            opencode_db: home.join(".local/share/opencode/opencode.db"),
+            dsh_sessions: home.join(".dsh/sessions"),
+            dsh_price_book: home.join(".dsh/storages/dsh-context/price-book.v1.json"),
+            mcode_db: home.join(".minimax/v2/sqlite/runtime-state.sqlite"),
+            pi_sessions: home.join(".pi/agent/sessions"),
+            hermes_db: local.join("hermes/state.db"),
+            hermes_price_book: local.join("hermes/models_dev_cache.json"),
+            claude_projects: home.join(".claude/projects"),
+            openclaude_projects: home.join(".openclaude/projects"),
+            qclaw_agents: home.join(".qclaw/agents"),
+            codewhale_sessions: home.join(".codewhale/sessions"),
+            qwen_projects: home.join(".qwen/projects"),
+            cache_db: data_dir.join("ai-usage-stat/cache.db"),
+            home,
+            data_dir,
+        }
+    }
+
+    /// The price books that ship with the agents we read, cheapest to load first.
+    pub fn price_books(&self) -> Vec<PathBuf> {
+        let mut books = Vec::new();
+        for p in [&self.hermes_price_book, &self.dsh_price_book] {
+            if p.exists() {
+                books.push(p.clone());
+            }
+        }
+        books
+    }
+}
+
+/// A file or database a collector reads, identified so the cache can tell what changed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SourceUnit {
+    pub id: String,
+    pub mtime: i64,
+    pub size: i64,
+}
+
+impl SourceUnit {
+    pub fn of(path: &Path) -> Option<SourceUnit> {
+        let meta = std::fs::metadata(path).ok()?;
+        let mtime = meta
+            .modified()
+            .ok()
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|d| d.as_nanos() as i64)
+            .unwrap_or(0);
+        Some(SourceUnit {
+            id: path.to_string_lossy().into_owned(),
+            mtime,
+            size: meta.len() as i64,
+        })
+    }
+}
+
+/// Which agent a unit belongs to, used to group units in the cache.
+pub fn agent_of(unit_id: &str) -> Agent {
+    if unit_id.contains("opencode.db") {
+        Agent::OpenCode
+    } else if unit_id.contains("runtime-state.sqlite") {
+        Agent::Mcode
+    } else if unit_id.contains("hermes") {
+        Agent::Hermes
+    } else if unit_id.contains(".dsh") {
+        Agent::Dsh
+    } else if unit_id.contains(".openclaude") {
+        Agent::OpenClaude
+    } else if unit_id.contains(".qclaw") {
+        Agent::QClaw
+    } else if unit_id.contains(".codewhale") {
+        Agent::CodeWhale
+    } else if unit_id.contains(".claude") {
+        Agent::ClaudeCode
+    } else if unit_id.contains(".qwen") {
+        Agent::QwenCode
+    } else {
+        Agent::Pi
+    }
+}

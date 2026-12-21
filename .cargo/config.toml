@@ -1,0 +1,4 @@
+# Cargo's libgit2 fetch stalls on this network ("spurious network error"). The git CLI
+# clone succeeds, so use it for git dependencies.
+[net]
+git-fetch-with-cli = true

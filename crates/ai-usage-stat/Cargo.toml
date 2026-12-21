@@ -1,0 +1,28 @@
+[package]
+name = "ai-usage-stat"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "A native dashboard for local AI agent usage statistics."
+
+[dependencies]
+ai-usage-core = { workspace = true }
+chrono = { workspace = true }
+rune = { workspace = true, default-features = false, features = [
+    "css-grid",
+    "cpu-boot",
+    "devtools",
+    "embedded-fonts",
+    "full-runtime",
+    "headless",
+    "icons",
+    "json",
+    "layer-effects",
+    "png",
+    "svg",
+    "text-edit",
+    "text-full",
+    "uber-shaders",
+    "virtual-list",
+] }
+rune-kit = { workspace = true, default-features = false, features = ["studio"] }

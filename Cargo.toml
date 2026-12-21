@@ -1,0 +1,27 @@
+[workspace]
+resolver = "3"
+members = ["crates/ai-usage-core", "crates/ai-usage-stat"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+
+[workspace.dependencies]
+ai-usage-core = { path = "crates/ai-usage-core" }
+rusqlite = { version = "0.44", features = ["bundled"] }
+zstd = "0.13"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }
+dirs = "7"
+
+# Rune is published only as a git dependency. Every Rune crate must come from the same
+# URL and rev, or Cargo builds two copies of Rune.
+[workspace.dependencies.rune]
+git = "https://github.com/anomalyco/rune"
+rev = "96fcdb7d448d062abaf2825534aedecfb01f1db0"
+
+[workspace.dependencies.rune-kit]
+git = "https://github.com/anomalyco/rune"
+rev = "96fcdb7d448d062abaf2825534aedecfb01f1db0"
