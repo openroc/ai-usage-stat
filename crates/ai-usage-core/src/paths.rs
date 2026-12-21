@@ -26,6 +26,9 @@ pub struct Paths {
     pub kun_db: PathBuf,
     pub roocode_tasks: PathBuf,
     pub coworker_db: PathBuf,
+    pub qoder_db: PathBuf,
+    pub omp_sessions: PathBuf,
+    pub deveco_db: PathBuf,
     pub cache_db: PathBuf,
 }
 
@@ -57,6 +60,9 @@ impl Paths {
             kun_db: home.join(".kun/data/index.sqlite3"),
             roocode_tasks: roaming.join("Code/User/globalStorage/rooveterinaryinc.roo-cline/tasks"),
             coworker_db: roaming.join("coworker/coworker.db"),
+            qoder_db: roaming.join("Qoder/SharedClientCache/cache/db/local.db"),
+            omp_sessions: home.join(".omp/agent/sessions"),
+            deveco_db: home.join(".local/share/deveco/deveco.db"),
             cache_db: data_dir.join("ai-usage-stat/cache.db"),
             home,
             data_dir,
@@ -124,6 +130,12 @@ pub fn agent_of(unit_id: &str) -> Agent {
         Agent::RooCode
     } else if unit_id.contains("coworker") {
         Agent::Coworker
+    } else if unit_id.contains("Qoder") {
+        Agent::Qoder
+    } else if unit_id.contains(".omp") {
+        Agent::Omp
+    } else if unit_id.contains("deveco") {
+        Agent::Deveco
     } else if unit_id.contains(".claude") {
         Agent::ClaudeCode
     } else if unit_id.contains(".qwen") {

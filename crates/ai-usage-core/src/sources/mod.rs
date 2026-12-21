@@ -4,14 +4,17 @@
 pub mod claude;
 pub mod codewhale;
 pub mod coworker;
+pub mod deveco;
 pub mod dsh;
 pub mod hermes;
 pub mod kun;
 pub mod marvis;
 pub mod mcode;
+pub mod omp;
 pub mod opencode;
 pub mod pi;
 pub mod qclaw;
+pub mod qoder;
 pub mod qwen;
 pub mod roocode;
 
@@ -60,6 +63,9 @@ pub fn all(paths: &Paths) -> Vec<Box<dyn Collector>> {
         Box::new(kun::Kun::new(paths.kun_db.clone())),
         Box::new(roocode::RooCode::new(paths.roocode_tasks.clone())),
         Box::new(coworker::Coworker::new(paths.coworker_db.clone())),
+        Box::new(qoder::Qoder::new(paths.qoder_db.clone())),
+        Box::new(omp::Omp::new(paths.omp_sessions.clone())),
+        Box::new(deveco::Deveco::new(paths.deveco_db.clone())),
     ]
 }
 

@@ -113,7 +113,8 @@ ai-usage-cli - local AI agent usage statistics
 usage: ai-usage-cli [options]
 
   --agent <name>   only this agent (opencode, dsh, mcode, pi, hermes, claude, qwen,
-                   openclaude, qclaw, codewhale, marvis, kun, roocode, coworker);
+                   openclaude, qclaw, codewhale, marvis, kun, roocode, coworker,
+                   qoder, omp, deveco);
                    repeatable
   --days <n>       only the last n days
   --json <path>    write the report as JSON

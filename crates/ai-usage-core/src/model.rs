@@ -29,10 +29,13 @@ pub enum Agent {
     RooCode,
     #[serde(rename = "coworker")]
     Coworker,
+    Qoder,
+    Omp,
+    Deveco,
 }
 
 impl Agent {
-    pub const ALL: [Agent; 14] = [
+    pub const ALL: [Agent; 17] = [
         Agent::OpenCode,
         Agent::Dsh,
         Agent::Mcode,
@@ -47,6 +50,9 @@ impl Agent {
         Agent::Kun,
         Agent::RooCode,
         Agent::Coworker,
+        Agent::Qoder,
+        Agent::Omp,
+        Agent::Deveco,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -65,6 +71,9 @@ impl Agent {
             Agent::Kun => "kun",
             Agent::RooCode => "roocode",
             Agent::Coworker => "coworker",
+            Agent::Qoder => "qoder",
+            Agent::Omp => "omp",
+            Agent::Deveco => "deveco",
         }
     }
 
@@ -85,6 +94,9 @@ impl Agent {
             Agent::Kun => "Kun",
             Agent::RooCode => "Roo Code",
             Agent::Coworker => "Coworker",
+            Agent::Qoder => "Qoder",
+            Agent::Omp => "OMP",
+            Agent::Deveco => "deveco",
         }
     }
 

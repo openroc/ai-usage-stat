@@ -3,7 +3,7 @@
 Local statistics for the AI coding agents that run on this machine: **OpenCode**,
 **DeepSeek Harness (dsh)**, **minimax Code (mcode)**, **Pi**, **Hermes**,
 **Claude Code**, **OpenClaude**, **Qwen Code**, **QClaw**, **CodeWhale**,
-**Marvis**, **Kun**, **Roo Code** and **Coworker**.
+**Marvis**, **Kun**, **Roo Code**, **Coworker**, **Qoder**, **OMP** and **deveco**.
 
 The agents keep their own usage logs in their own formats. This project reads those
 logs, normalises them into one record shape, caches them in a local SQLite database,
@@ -103,11 +103,16 @@ Two of the agents do not report enough to be priced well:
   per-turn usage. The total is counted as **input**, so the token count is exact
   while the price of those tokens is an estimate.
 
+**Qoder** picks the model itself too and only writes the routing name (`auto`,
+`efficient`), so its records can at best be priced by that name.
+
 A few of them write the tokens in a way that has to be taken apart again:
 
 * **Marvis** and **Kun** count the cached tokens as part of the input, so the cache
   read is taken out of the input. Marvis also counts the thinking tokens as part of
   the output, so they are taken out of it.
+* **Qoder** counts the cached tokens as part of the prompt as well, so the same is
+  done there.
 * **Kun** writes its cost in yuan, so the cost is left out and the tokens are priced
   from the price book instead.
 * **Roo Code** writes the usage of a request as a JSON string inside the message
@@ -116,13 +121,18 @@ A few of them write the tokens in a way that has to be taken apart again:
 * **Hermes** writes one row per session and model, with a row for the chat itself
   and a row for each side job such as a title or a compression. Every profile
   under `hermes/profiles/` keeps its own database, and those sessions are its own.
+* **OMP** writes the side jobs of a session, such as the title of the session,
+  as separate entries next to the messages. Those are real requests, so they are
+  counted as well.
 
 ## What is not collected
 
 WorkBuddy stores the size of the context window rather than the tokens it used,
 and the remaining agents on this machine (Codex CLI, Gemini CLI, Cline, Copilot
-CLI, Lingma, Trae, OMP) have no usage data in their logs at all. They are left
-out rather than guessed at.
+CLI, Lingma, Trae) have no usage data in their logs at all. They are left
+out rather than guessed at. The cron log of QClaw is left out for the same
+reason: it holds the size of the context of a scheduled run, not the tokens
+the run used.
 
 ## Sources
 
@@ -142,6 +152,9 @@ out rather than guessed at.
 | Kun | `~/.kun/data/index.sqlite3` |
 | Roo Code | `%APPDATA%\Code\User\globalStorage\rooveterinaryinc.roo-cline\tasks\<task>\ui_messages.json` |
 | Coworker | `%APPDATA%\coworker\coworker.db` |
+| Qoder | `%APPDATA%\Qoder\SharedClientCache\cache\db\local.db` |
+| OMP | `~/.omp/agent/sessions/<project>/<ts>_<uuid>.jsonl` |
+| deveco | `~/.local/share/deveco/deveco.db` |
 
 The price books live at `~/.dsh/storages/dsh-context/price-book.v1.json` and
 `%LOCALAPPDATA%\hermes/models_dev_cache.json`.

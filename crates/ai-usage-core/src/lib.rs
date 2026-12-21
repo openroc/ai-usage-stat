@@ -111,6 +111,9 @@ pub fn available_agents(paths: &Paths) -> Vec<Agent> {
             Agent::Kun => paths.kun_db.exists(),
             Agent::RooCode => paths.roocode_tasks.exists(),
             Agent::Coworker => paths.coworker_db.exists(),
+            Agent::Qoder => paths.qoder_db.exists(),
+            Agent::Omp => paths.omp_sessions.exists(),
+            Agent::Deveco => paths.deveco_db.exists(),
         })
         .collect()
 }
