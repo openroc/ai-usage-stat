@@ -3,13 +3,17 @@
 
 pub mod claude;
 pub mod codewhale;
+pub mod coworker;
 pub mod dsh;
 pub mod hermes;
+pub mod kun;
+pub mod marvis;
 pub mod mcode;
 pub mod opencode;
 pub mod pi;
 pub mod qclaw;
 pub mod qwen;
+pub mod roocode;
 
 use std::path::Path;
 
@@ -30,9 +34,15 @@ pub fn all(paths: &Paths) -> Vec<Box<dyn Collector>> {
     vec![
         Box::new(opencode::OpenCode::new(paths.opencode_db.clone())),
         Box::new(dsh::Dsh::new(paths.dsh_sessions.clone())),
-        Box::new(mcode::Mcode::new(paths.mcode_db.clone())),
+        Box::new(mcode::Mcode::new(
+            paths.mcode_db.clone(),
+            paths.mcode_older_db.clone(),
+        )),
         Box::new(pi::Pi::new(paths.pi_sessions.clone())),
-        Box::new(hermes::Hermes::new(paths.hermes_db.clone())),
+        Box::new(hermes::Hermes::new(
+            paths.hermes_db.clone(),
+            paths.hermes_profiles.clone(),
+        )),
         Box::new(claude::ClaudeLike::new(
             Agent::ClaudeCode,
             paths.claude_projects.clone(),
@@ -46,6 +56,10 @@ pub fn all(paths: &Paths) -> Vec<Box<dyn Collector>> {
         Box::new(qwen::QwenCode::new(paths.qwen_projects.clone())),
         Box::new(qclaw::QClaw::new(paths.qclaw_agents.clone())),
         Box::new(codewhale::CodeWhale::new(paths.codewhale_sessions.clone())),
+        Box::new(marvis::Marvis::new(paths.marvis_db.clone())),
+        Box::new(kun::Kun::new(paths.kun_db.clone())),
+        Box::new(roocode::RooCode::new(paths.roocode_tasks.clone())),
+        Box::new(coworker::Coworker::new(paths.coworker_db.clone())),
     ]
 }
 

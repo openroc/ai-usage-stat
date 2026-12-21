@@ -1,7 +1,8 @@
 //! minimax Code: `~/.minimax/v2/sqlite/runtime-state.sqlite`.
 //!
-//! The older `~/.minimax/sqlite.db` holds an older, smaller window of the same data and
-//! is skipped so nothing is counted twice.
+//! The older `~/.minimax/sqlite.db` holds the same kind of table from an earlier
+//! version of the runtime. Its sessions are not in the newer database, so it is
+//! read as well and its rows keep their own key.
 
 use std::path::PathBuf;
 
@@ -11,13 +12,30 @@ use crate::model::{Agent, UsageRecord};
 use crate::paths::SourceUnit;
 use crate::sources::{Collector, split_model};
 
+/// One database with a usage table.
+struct McodeDb {
+    path: PathBuf,
+    table: &'static str,
+}
+
 pub struct Mcode {
-    db: PathBuf,
+    dbs: Vec<McodeDb>,
 }
 
 impl Mcode {
-    pub fn new(db: PathBuf) -> Mcode {
-        Mcode { db }
+    pub fn new(db: PathBuf, older_db: PathBuf) -> Mcode {
+        Mcode {
+            dbs: vec![
+                McodeDb {
+                    path: db,
+                    table: "local_runtime_token_usage",
+                },
+                McodeDb {
+                    path: older_db,
+                    table: "token_usage",
+                },
+            ],
+        }
     }
 }
 
@@ -27,26 +45,39 @@ impl Collector for Mcode {
     }
 
     fn units(&self) -> Result<Vec<SourceUnit>, String> {
-        match SourceUnit::of(&self.db) {
-            Some(unit) => Ok(vec![unit]),
-            None => Ok(Vec::new()),
+        let mut units = Vec::new();
+        for db in &self.dbs {
+            if let Some(unit) = SourceUnit::of(&db.path) {
+                units.push(unit);
+            }
         }
+        Ok(units)
     }
 
     fn read(&self, unit: &SourceUnit) -> Result<Vec<UsageRecord>, String> {
+        let Some(db) = self.dbs.iter().find(|db| db.path == unit.id) else {
+            return Ok(Vec::new());
+        };
         let conn = Connection::open_with_flags(&unit.id, OpenFlags::SQLITE_OPEN_READ_ONLY)
             .map_err(|e| format!("mcode: {e}"))?;
-        let mut stmt = conn
-            .prepare(
-                "SELECT u.id, u.session_id, u.agent_name, u.framework_type, u.model, u.ts,
-                        u.input_tokens, u.output_tokens, u.reasoning_tokens,
-                        u.cache_read_tokens, u.cache_write_tokens, u.cost_usd,
-                        s.workspace_dir
-                 FROM local_runtime_token_usage u
-                 LEFT JOIN local_runtime_sessions s ON s.session_id = u.session_id
-                 ORDER BY u.ts",
-            )
-            .map_err(|e| format!("mcode: {e}"))?;
+        // The newer runtime keeps the workspace of a session in its own table, the
+        // older one in the sessions table. Both have the same columns.
+        let sql = format!(
+            "SELECT u.id, u.session_id, u.agent_name, u.framework_type, u.model, u.ts,
+                    u.input_tokens, u.output_tokens, u.reasoning_tokens,
+                    u.cache_read_tokens, u.cache_write_tokens, u.cost_usd,
+                    s.workspace_dir
+             FROM {} u
+             LEFT JOIN {} s ON s.session_id = u.session_id
+             ORDER BY u.ts",
+            db.table,
+            if db.table == "token_usage" {
+                "sessions"
+            } else {
+                "local_runtime_sessions"
+            }
+        );
+        let mut stmt = conn.prepare(&sql).map_err(|e| format!("mcode: {e}"))?;
 
         let mut rows = stmt.query([]).map_err(|e| format!("mcode: {e}"))?;
         let mut records = Vec::new();
@@ -70,7 +101,9 @@ impl Collector for Mcode {
             }
             let (provider, model) = split_model(&raw_model);
             records.push(UsageRecord {
-                key: format!("mcode:{id}"),
+                // The two databases number their rows on their own, so the table
+                // is part of the key.
+                key: format!("mcode:{}:{id}", db.table),
                 agent: Agent::Mcode,
                 session_id,
                 project: workspace.unwrap_or_default(),

@@ -11,7 +11,7 @@ use crate::sources::Collector;
 
 /// Bump this when a collector reads a file differently, so the cached rows are dropped
 /// instead of being mixed with rows that mean something else.
-const SCHEMA_VERSION: &str = "3";
+const SCHEMA_VERSION: &str = "6";
 
 pub struct Store {
     conn: Connection,

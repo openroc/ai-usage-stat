@@ -107,6 +107,10 @@ pub fn available_agents(paths: &Paths) -> Vec<Agent> {
             Agent::QClaw => paths.qclaw_agents.exists(),
             Agent::CodeWhale => paths.codewhale_sessions.exists(),
             Agent::QwenCode => paths.qwen_projects.exists(),
+            Agent::Marvis => paths.marvis_db.exists(),
+            Agent::Kun => paths.kun_db.exists(),
+            Agent::RooCode => paths.roocode_tasks.exists(),
+            Agent::Coworker => paths.coworker_db.exists(),
         })
         .collect()
 }

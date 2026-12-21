@@ -2,7 +2,8 @@
 
 Local statistics for the AI coding agents that run on this machine: **OpenCode**,
 **DeepSeek Harness (dsh)**, **minimax Code (mcode)**, **Pi**, **Hermes**,
-**Claude Code**, **OpenClaude**, **Qwen Code**, **QClaw** and **CodeWhale**.
+**Claude Code**, **OpenClaude**, **Qwen Code**, **QClaw**, **CodeWhale**,
+**Marvis**, **Kun**, **Roo Code** and **Coworker**.
 
 The agents keep their own usage logs in their own formats. This project reads those
 logs, normalises them into one record shape, caches them in a local SQLite database,
@@ -54,8 +55,8 @@ trusting, so the report keeps them apart:
 * **approx** — the model was recognised but the provider was not (for example
   `custom_provider:oneapi/...`), so the model's canonical price was used instead.
 
-Claude Code, OpenClaude and Qwen Code do not record which provider served the
-request, so their records land in **approx**.
+Claude Code, OpenClaude, Qwen Code and Marvis do not record which provider served
+the request, so their records land in **approx**.
 
 Records that no price book knows, and records that belong to a plan with an
 all-zero price, are counted separately rather than priced at zero. The four counts
@@ -102,12 +103,26 @@ Two of the agents do not report enough to be priced well:
   per-turn usage. The total is counted as **input**, so the token count is exact
   while the price of those tokens is an estimate.
 
+A few of them write the tokens in a way that has to be taken apart again:
+
+* **Marvis** and **Kun** count the cached tokens as part of the input, so the cache
+  read is taken out of the input. Marvis also counts the thinking tokens as part of
+  the output, so they are taken out of it.
+* **Kun** writes its cost in yuan, so the cost is left out and the tokens are priced
+  from the price book instead.
+* **Roo Code** writes the usage of a request as a JSON string inside the message
+  line. The extension does not record which model served the request, only which
+  API profile it used, so the model stays unknown and the records are not priced.
+* **Hermes** writes one row per session and model, with a row for the chat itself
+  and a row for each side job such as a title or a compression. Every profile
+  under `hermes/profiles/` keeps its own database, and those sessions are its own.
+
 ## What is not collected
 
-Roo Code keeps a handful of requests, WorkBuddy stores the size of the context
-window rather than the tokens it used, and the remaining agents on this machine
-(Codex CLI, Gemini CLI, Cline, Copilot CLI, Lingma, Trae, OMP) have no usage data
-in their logs at all. They are left out rather than guessed at.
+WorkBuddy stores the size of the context window rather than the tokens it used,
+and the remaining agents on this machine (Codex CLI, Gemini CLI, Cline, Copilot
+CLI, Lingma, Trae, OMP) have no usage data in their logs at all. They are left
+out rather than guessed at.
 
 ## Sources
 
@@ -115,14 +130,18 @@ in their logs at all. They are left out rather than guessed at.
 | --- | --- |
 | OpenCode | `~/.local/share/opencode/opencode.db` |
 | DeepSeek Harness | `~/.dsh/sessions/<project>/<session>/session.v*.jsonl.zstd` |
-| minimax Code | `~/.minimax/v2/sqlite/runtime-state.sqlite` |
+| minimax Code | `~/.minimax/v2/sqlite/runtime-state.sqlite` and `~/.minimax/sqlite.db` |
 | Pi | `~/.pi/agent/sessions/<project>/<ts>_<uuid>.jsonl` |
-| Hermes | `%LOCALAPPDATA%\hermes/state.db` |
+| Hermes | `%LOCALAPPDATA%\hermes/state.db` and `%LOCALAPPDATA%\hermes\profiles\<profile>\state.db` |
 | Claude Code | `~/.claude/projects/<project>/<session>.jsonl` |
 | OpenClaude | `~/.openclaude/projects/<project>/<session>.jsonl` |
 | Qwen Code | `~/.qwen/projects/<project>/chats/<session>.jsonl` |
 | QClaw | `~/.qclaw/agents/<agent>/sessions/<session>.jsonl` |
 | CodeWhale | `~/.codewhale/sessions/<session>.json` |
+| Marvis | `~/.marvis/database/data.db` |
+| Kun | `~/.kun/data/index.sqlite3` |
+| Roo Code | `%APPDATA%\Code\User\globalStorage\rooveterinaryinc.roo-cline\tasks\<task>\ui_messages.json` |
+| Coworker | `%APPDATA%\coworker\coworker.db` |
 
 The price books live at `~/.dsh/storages/dsh-context/price-book.v1.json` and
 `%LOCALAPPDATA%\hermes/models_dev_cache.json`.
