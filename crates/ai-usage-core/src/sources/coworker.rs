@@ -12,8 +12,8 @@ use rusqlite::{Connection, OpenFlags};
 use serde_json::Value;
 
 use crate::model::{Agent, UsageRecord};
-use crate::paths::SourceUnit;
-use crate::sources::Collector;
+use crate::source::SourceUnit;
+use crate::source::Collector;
 
 pub struct Coworker {
     db: PathBuf,
@@ -83,6 +83,7 @@ impl Collector for Coworker {
                 cache_read,
                 cache_write,
                 cost_usd: None,
+                host: "local".to_string(),
                 source_unit: unit.id.clone(),
             });
         }

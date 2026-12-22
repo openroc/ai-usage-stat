@@ -13,8 +13,9 @@ use rusqlite::{Connection, OpenFlags};
 use serde_json::Value;
 
 use crate::model::{Agent, UsageRecord};
-use crate::paths::SourceUnit;
-use crate::sources::{Collector, parse_iso_millis};
+use crate::source::SourceUnit;
+use crate::source::Collector;
+use crate::sources::{parse_iso_millis};
 
 pub struct Kun {
     db: PathBuf,
@@ -83,6 +84,7 @@ impl Collector for Kun {
                 cache_read: cached,
                 cache_write: 0,
                 cost_usd: None,
+                host: "local".to_string(),
                 source_unit: unit.id.clone(),
             });
         }

@@ -9,8 +9,8 @@ use std::path::{Path, PathBuf};
 use serde_json::Value;
 
 use crate::model::{Agent, UsageRecord};
-use crate::paths::SourceUnit;
-use crate::sources::Collector;
+use crate::source::SourceUnit;
+use crate::source::Collector;
 use crate::zstd;
 
 pub struct Dsh {
@@ -85,6 +85,7 @@ impl Collector for Dsh {
                         cache_read,
                         cache_write: 0,
                         cost_usd: None,
+                        host: "local".to_string(),
                         source_unit: unit.id.clone(),
                     });
                 }

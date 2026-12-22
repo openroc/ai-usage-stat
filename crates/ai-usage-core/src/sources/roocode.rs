@@ -1,5 +1,6 @@
 //! Roo Code: the VS Code extension, in
 //! `%APPDATA%\Code\User\globalStorage\rooveterinaryinc.roo-cline\tasks\<task>\`.
+//! The same folders exist under `%APPDATA%\Void\...`, so both roots are read.
 //!
 //! Every task folder keeps a `ui_messages.json` with one line per request; the
 //! request line carries the usage of that request: the tokens in and out, the
@@ -14,16 +15,16 @@ use std::path::{Path, PathBuf};
 use serde_json::Value;
 
 use crate::model::{Agent, UsageRecord};
-use crate::paths::SourceUnit;
-use crate::sources::Collector;
+use crate::source::SourceUnit;
+use crate::source::Collector;
 
 pub struct RooCode {
-    root: PathBuf,
+    roots: Vec<PathBuf>,
 }
 
 impl RooCode {
-    pub fn new(root: PathBuf) -> RooCode {
-        RooCode { root }
+    pub fn new(roots: Vec<PathBuf>) -> RooCode {
+        RooCode { roots }
     }
 }
 
@@ -34,21 +35,24 @@ impl Collector for RooCode {
 
     fn units(&self) -> Result<Vec<SourceUnit>, String> {
         let mut units = Vec::new();
-        let Ok(entries) = std::fs::read_dir(&self.root) else { return Ok(units) };
-        for entry in entries.filter_map(|e| e.ok()) {
-            let path = entry.path();
-            if !path.is_dir() {
-                continue;
-            }
-            let messages = path.join("ui_messages.json");
-            if !messages.exists() {
-                continue;
-            }
-            if let Some(unit) = SourceUnit::of(&messages) {
-                units.push(unit);
+        for root in &self.roots {
+            let Ok(entries) = std::fs::read_dir(root) else { continue };
+            for entry in entries.filter_map(|e| e.ok()) {
+                let path = entry.path();
+                if !path.is_dir() {
+                    continue;
+                }
+                let messages = path.join("ui_messages.json");
+                if !messages.exists() {
+                    continue;
+                }
+                if let Some(unit) = SourceUnit::of(&messages) {
+                    units.push(unit);
+                }
             }
         }
         units.sort_by(|a, b| a.id.cmp(&b.id));
+        units.dedup_by(|a, b| a.id == b.id);
         Ok(units)
     }
 
@@ -66,7 +70,7 @@ fn parse(text: &str, unit_id: &str) -> Vec<UsageRecord> {
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default();
     // The task folder also holds the totals of the task and the folder it ran in.
-    let history = read_history(&unit_id);
+    let history = read_history(unit_id);
     let workspace = history
         .as_ref()
         .and_then(|h| h["workspace"].as_str())
@@ -115,6 +119,7 @@ fn parse(text: &str, unit_id: &str) -> Vec<UsageRecord> {
             cache_read,
             cache_write,
             cost_usd: cost,
+            host: "local".to_string(),
             source_unit: unit_id.to_string(),
         });
     }

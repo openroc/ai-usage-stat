@@ -1,7 +1,74 @@
-//! JSON and CSV export.
+//! The report as text and as files.
 
 use crate::model::UsageRecord;
 use crate::report::Report;
+
+/// A human readable summary, used by the command line.
+pub fn summary(report: &Report) -> String {
+    let t = &report.totals;
+    let mut out = String::new();
+    out.push_str("AI agent usage\n");
+    out.push_str(&format!(
+        "  records {}  sessions {}  models {}\n",
+        t.records,
+        t.sessions,
+        report.by_model.len()
+    ));
+    out.push_str(&format!(
+        "  tokens  input {}  output {}  reasoning {}  cache read {}  cache write {}  total {}\n",
+        t.input,
+        t.output,
+        t.reasoning,
+        t.cache_read,
+        t.cache_write,
+        t.total_tokens()
+    ));
+    out.push_str(&format!(
+        "  cost    reported ${:.4}  estimated ${:.4}  approx ${:.4}\n",
+        t.reported_cost_usd, t.estimated_cost_usd, t.approx_cost_usd
+    ));
+    out.push_str(&format!(
+        "          {} records priced, {} priced by model name, {} in a plan, {} unpriced\n",
+        t.priced_records, t.model_only_records, t.included_records, t.unknown_records
+    ));
+    out.push('\n');
+    out.push_str("by agent\n");
+    for b in &report.by_agent {
+        out.push_str(&format!(
+            "  {:<16} {:>10} tokens  {:>5} records  ${:.4}\n",
+            b.key,
+            b.totals.total_tokens(),
+            b.totals.records,
+            b.totals.estimated_cost_usd + b.totals.approx_cost_usd
+        ));
+    }
+    if report.by_host.len() > 1 || report.by_host.iter().any(|b| b.key != "local") {
+        out.push('\n');
+        out.push_str("by host\n");
+        for b in &report.by_host {
+            out.push_str(&format!(
+                "  {:<16} {:>10} tokens  {:>5} records  ${:.4}\n",
+                b.key,
+                b.totals.total_tokens(),
+                b.totals.records,
+                b.totals.estimated_cost_usd + b.totals.approx_cost_usd
+            ));
+        }
+    }
+    out.push('\n');
+    out.push_str("top models\n");
+    let mut models = report.by_model.clone();
+    models.sort_by(|a, b| b.totals.total_tokens().cmp(&a.totals.total_tokens()));
+    for b in models.iter().take(10) {
+        out.push_str(&format!(
+            "  {:<40} {:>10} tokens  ${:.4}\n",
+            b.key,
+            b.totals.total_tokens(),
+            b.totals.estimated_cost_usd + b.totals.approx_cost_usd
+        ));
+    }
+    out
+}
 
 pub fn report_json(report: &Report) -> String {
     serde_json::to_string_pretty(report).unwrap_or_else(|e| format!("{{\"error\":\"{e}\"}}"))
@@ -11,11 +78,12 @@ pub fn report_json(report: &Report) -> String {
 pub fn records_csv(records: &[UsageRecord]) -> String {
     let mut out = String::new();
     out.push_str(
-        "agent,session_id,ts,project,provider,model,agent_name,input,output,reasoning,cache_read,cache_write,total_tokens,reported_cost_usd\n",
+        "host,agent,session_id,ts,project,provider,model,agent_name,input,output,reasoning,cache_read,cache_write,total_tokens,reported_cost_usd\n",
     );
     for r in records {
         out.push_str(&format!(
-            "{},{},{},{},{},{},{},{},{},{},{},{},{},{}\n",
+            "{},{},{},{},{},{},{},{},{},{},{},{},{},{},{}\n",
+            csv_field(&r.host),
             csv_field(r.agent.as_str()),
             csv_field(&r.session_id),
             r.ts,
@@ -67,12 +135,14 @@ pub fn report_csv(report: &Report) -> String {
     section("by_model", &report.by_model);
     section("by_project", &report.by_project);
     section("by_day", &report.by_day);
+    section("by_host", &report.by_host);
 
     out.push_str("\n# sessions\n");
-    out.push_str("agent,session_id,ts,project,model,records,total_tokens,reported_cost_usd,estimated_cost_usd,approx_cost_usd\n");
+    out.push_str("host,agent,session_id,ts,project,model,records,total_tokens,reported_cost_usd,estimated_cost_usd,approx_cost_usd\n");
     for s in &report.sessions {
         out.push_str(&format!(
-            "{},{},{},{},{},{},{},{},{},{}\n",
+            "{},{},{},{},{},{},{},{},{},{},{}\n",
+            csv_field(&s.host),
             s.agent.as_str(),
             csv_field(&s.session_id),
             s.ts,

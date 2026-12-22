@@ -17,8 +17,9 @@ use std::path::PathBuf;
 use serde_json::Value;
 
 use crate::model::{Agent, UsageRecord};
-use crate::paths::SourceUnit;
-use crate::sources::{Collector, collect_jsonl_files, parse_iso_millis};
+use crate::source::SourceUnit;
+use crate::source::Collector;
+use crate::sources::{collect_jsonl_files, parse_iso_millis};
 
 pub struct QClaw {
     root: PathBuf,
@@ -110,6 +111,7 @@ fn parse(text: &str, unit_id: &str) -> Vec<UsageRecord> {
             cache_read,
             cache_write,
             cost_usd: None,
+            host: "local".to_string(),
             source_unit: unit_id.to_string(),
         });
     }

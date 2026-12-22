@@ -13,17 +13,18 @@ use std::path::PathBuf;
 use rusqlite::{Connection, OpenFlags};
 
 use crate::model::{Agent, UsageRecord};
-use crate::paths::SourceUnit;
-use crate::sources::Collector;
+use crate::source::SourceUnit;
+use crate::source::Collector;
 
 pub struct Hermes {
-    db: PathBuf,
-    profiles: PathBuf,
+    /// The databases of the agent. A path that is a folder holds the profiles,
+    /// each with its own database in it.
+    paths: Vec<PathBuf>,
 }
 
 impl Hermes {
-    pub fn new(db: PathBuf, profiles: PathBuf) -> Hermes {
-        Hermes { db, profiles }
+    pub fn new(paths: Vec<PathBuf>) -> Hermes {
+        Hermes { paths }
     }
 }
 
@@ -34,13 +35,16 @@ impl Collector for Hermes {
 
     fn units(&self) -> Result<Vec<SourceUnit>, String> {
         let mut units = Vec::new();
-        if let Some(unit) = SourceUnit::of(&self.db) {
-            units.push(unit);
-        }
-        let Ok(entries) = std::fs::read_dir(&self.profiles) else { return Ok(units) };
-        for entry in entries.filter_map(|e| e.ok()) {
-            let path = entry.path().join("state.db");
-            if let Some(unit) = SourceUnit::of(&path) {
+        for path in &self.paths {
+            if path.is_dir() {
+                // A folder of profiles, each with its own database in it.
+                let Ok(entries) = std::fs::read_dir(path) else { continue };
+                for entry in entries.filter_map(|e| e.ok()) {
+                    if let Some(unit) = SourceUnit::of(&entry.path().join("state.db")) {
+                        units.push(unit);
+                    }
+                }
+            } else if let Some(unit) = SourceUnit::of(path) {
                 units.push(unit);
             }
         }
@@ -121,6 +125,7 @@ impl Collector for Hermes {
                 cache_read,
                 cache_write,
                 cost_usd: cost.filter(|c| *c > 0.0),
+                host: "local".to_string(),
                 source_unit: unit.id.clone(),
             });
         }

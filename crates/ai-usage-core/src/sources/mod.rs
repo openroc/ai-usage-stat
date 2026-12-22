@@ -6,6 +6,7 @@ pub mod codewhale;
 pub mod coworker;
 pub mod deveco;
 pub mod dsh;
+pub mod easyclaw;
 pub mod hermes;
 pub mod kun;
 pub mod marvis;
@@ -18,55 +19,129 @@ pub mod qoder;
 pub mod qwen;
 pub mod roocode;
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
-use crate::model::{Agent, UsageRecord};
-use crate::paths::{Paths, SourceUnit};
+use crate::model::Agent;
+use crate::paths::Paths;
+use crate::source::{Collector, SourceUnit};
 
-
-/// Reads one agent's local data.
-pub trait Collector {
-    fn agent(&self) -> Agent;
-    /// The files or databases to read, with the metadata the cache compares against.
-    fn units(&self) -> Result<Vec<SourceUnit>, String>;
-    /// Parse one unit into records.
-    fn read(&self, unit: &SourceUnit) -> Result<Vec<UsageRecord>, String>;
-}
-
+/// The collectors of the agents that are read, with the paths the configuration
+/// file gives them.
+///
+/// An agent may have more than one path. Most agents read every path the same
+/// way, so each one gets a collector of its own; the few that keep more than one
+/// kind of file take their first and their second path.
 pub fn all(paths: &Paths) -> Vec<Box<dyn Collector>> {
-    vec![
-        Box::new(opencode::OpenCode::new(paths.opencode_db.clone())),
-        Box::new(dsh::Dsh::new(paths.dsh_sessions.clone())),
-        Box::new(mcode::Mcode::new(
-            paths.mcode_db.clone(),
-            paths.mcode_older_db.clone(),
-        )),
-        Box::new(pi::Pi::new(paths.pi_sessions.clone())),
-        Box::new(hermes::Hermes::new(
-            paths.hermes_db.clone(),
-            paths.hermes_profiles.clone(),
-        )),
-        Box::new(claude::ClaudeLike::new(
-            Agent::ClaudeCode,
-            paths.claude_projects.clone(),
-            "claude",
-        )),
-        Box::new(claude::ClaudeLike::new(
-            Agent::OpenClaude,
-            paths.openclaude_projects.clone(),
-            "openclaude",
-        )),
-        Box::new(qwen::QwenCode::new(paths.qwen_projects.clone())),
-        Box::new(qclaw::QClaw::new(paths.qclaw_agents.clone())),
-        Box::new(codewhale::CodeWhale::new(paths.codewhale_sessions.clone())),
-        Box::new(marvis::Marvis::new(paths.marvis_db.clone())),
-        Box::new(kun::Kun::new(paths.kun_db.clone())),
-        Box::new(roocode::RooCode::new(paths.roocode_tasks.clone())),
-        Box::new(coworker::Coworker::new(paths.coworker_db.clone())),
-        Box::new(qoder::Qoder::new(paths.qoder_db.clone())),
-        Box::new(omp::Omp::new(paths.omp_sessions.clone())),
-        Box::new(deveco::Deveco::new(paths.deveco_db.clone())),
-    ]
+    let mut collectors: Vec<Box<dyn Collector>> = Vec::new();
+    for (agent, templates) in paths.agents.enabled_paths() {
+        let mut resolved: Vec<PathBuf> = Vec::new();
+        for template in templates {
+            let path = paths.roots.resolve(&template);
+            // Two templates can name one place, e.g. the data folder of macOS
+            // and the application support folder. It is read once.
+            if !resolved.contains(&path) {
+                resolved.push(path);
+            }
+        }
+        if resolved.is_empty() {
+            continue;
+        }
+        match agent {
+            Agent::OpenCode => {
+                for path in resolved {
+                    collectors.push(Box::new(opencode::OpenCode::new(path)));
+                }
+            }
+            Agent::Dsh => {
+                for path in resolved {
+                    collectors.push(Box::new(dsh::Dsh::new(path)));
+                }
+            }
+            Agent::Mcode => {
+                collectors.push(Box::new(mcode::Mcode::new(resolved)));
+            }
+            Agent::Pi => {
+                for path in resolved {
+                    collectors.push(Box::new(pi::Pi::new(path)));
+                }
+            }
+            Agent::Hermes => {
+                collectors.push(Box::new(hermes::Hermes::new(resolved)));
+            }
+            Agent::ClaudeCode => {
+                for path in resolved {
+                    collectors.push(Box::new(claude::ClaudeLike::new(
+                        Agent::ClaudeCode,
+                        path,
+                        "claude",
+                    )));
+                }
+            }
+            Agent::OpenClaude => {
+                for path in resolved {
+                    collectors.push(Box::new(claude::ClaudeLike::new(
+                        Agent::OpenClaude,
+                        path,
+                        "openclaude",
+                    )));
+                }
+            }
+            Agent::QwenCode => {
+                for path in resolved {
+                    collectors.push(Box::new(qwen::QwenCode::new(path)));
+                }
+            }
+            Agent::QClaw => {
+                for path in resolved {
+                    collectors.push(Box::new(qclaw::QClaw::new(path)));
+                }
+            }
+            Agent::CodeWhale => {
+                for path in resolved {
+                    collectors.push(Box::new(codewhale::CodeWhale::new(path)));
+                }
+            }
+            Agent::Marvis => {
+                for path in resolved {
+                    collectors.push(Box::new(marvis::Marvis::new(path)));
+                }
+            }
+            Agent::Kun => {
+                for path in resolved {
+                    collectors.push(Box::new(kun::Kun::new(path)));
+                }
+            }
+            Agent::RooCode => {
+                collectors.push(Box::new(roocode::RooCode::new(resolved)));
+            }
+            Agent::Coworker => {
+                for path in resolved {
+                    collectors.push(Box::new(coworker::Coworker::new(path)));
+                }
+            }
+            Agent::Qoder => {
+                for path in resolved {
+                    collectors.push(Box::new(qoder::Qoder::new(path)));
+                }
+            }
+            Agent::Omp => {
+                for path in resolved {
+                    collectors.push(Box::new(omp::Omp::new(path)));
+                }
+            }
+            Agent::Deveco => {
+                for path in resolved {
+                    collectors.push(Box::new(deveco::Deveco::new(path)));
+                }
+            }
+            Agent::EasyClaw => {
+                for path in resolved {
+                    collectors.push(Box::new(easyclaw::EasyClaw::new(path)));
+                }
+            }
+        }
+    }
+    collectors
 }
 
 /// Every `.jsonl` file under a directory tree.

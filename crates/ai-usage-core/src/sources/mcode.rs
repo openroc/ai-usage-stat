@@ -9,32 +9,43 @@ use std::path::PathBuf;
 use rusqlite::{Connection, OpenFlags};
 
 use crate::model::{Agent, UsageRecord};
-use crate::paths::SourceUnit;
-use crate::sources::{Collector, split_model};
+use crate::source::SourceUnit;
+use crate::source::Collector;
+use crate::sources::{split_model};
 
 /// One database with a usage table.
 struct McodeDb {
     path: PathBuf,
-    table: &'static str,
+    /// The table the rows are in. `None` means the database is tried with the
+    /// tables of both runtimes, which is what a database the user names himself
+    /// gets.
+    table: Option<&'static str>,
 }
+
+/// The usage table of the newer runtime and the one of the older runtime.
+const TABLES: [&str; 2] = ["local_runtime_token_usage", "token_usage"];
 
 pub struct Mcode {
     dbs: Vec<McodeDb>,
 }
 
 impl Mcode {
-    pub fn new(db: PathBuf, older_db: PathBuf) -> Mcode {
+    /// The databases to read.
+    ///
+    /// The first one is the database of the newer runtime and the second the one
+    /// of the older runtime, as they have always been read. Every other database
+    /// is tried with the tables of both runtimes, so a path the user names
+    /// himself is read as well.
+    pub fn new(paths: Vec<PathBuf>) -> Mcode {
         Mcode {
-            dbs: vec![
-                McodeDb {
-                    path: db,
-                    table: "local_runtime_token_usage",
-                },
-                McodeDb {
-                    path: older_db,
-                    table: "token_usage",
-                },
-            ],
+            dbs: paths
+                .into_iter()
+                .enumerate()
+                .map(|(index, path)| McodeDb {
+                    path,
+                    table: TABLES.get(index).copied(),
+                })
+                .collect(),
         }
     }
 }
@@ -61,7 +72,25 @@ impl Collector for Mcode {
         let conn = Connection::open_with_flags(&unit.id, OpenFlags::SQLITE_OPEN_READ_ONLY)
             .map_err(|e| format!("mcode: {e}"))?;
         // The newer runtime keeps the workspace of a session in its own table, the
-        // older one in the sessions table. Both have the same columns.
+        // older one in the sessions table. Both have the same columns. A database
+        // the user names himself is tried with the tables of both runtimes.
+        let table = match db.table {
+            Some(table) => table,
+            None => {
+                let mut found = None;
+                for table in TABLES {
+                    let sql = format!("SELECT 1 FROM {table} LIMIT 1");
+                    if conn.prepare(&sql).is_ok() {
+                        found = Some(table);
+                        break;
+                    }
+                }
+                match found {
+                    Some(table) => table,
+                    None => return Err(format!("mcode: no usage table in {}", unit.id)),
+                }
+            }
+        };
         let sql = format!(
             "SELECT u.id, u.session_id, u.agent_name, u.framework_type, u.model, u.ts,
                     u.input_tokens, u.output_tokens, u.reasoning_tokens,
@@ -70,8 +99,8 @@ impl Collector for Mcode {
              FROM {} u
              LEFT JOIN {} s ON s.session_id = u.session_id
              ORDER BY u.ts",
-            db.table,
-            if db.table == "token_usage" {
+            table,
+            if table == "token_usage" {
                 "sessions"
             } else {
                 "local_runtime_sessions"
@@ -103,7 +132,7 @@ impl Collector for Mcode {
             records.push(UsageRecord {
                 // The two databases number their rows on their own, so the table
                 // is part of the key.
-                key: format!("mcode:{}:{id}", db.table),
+                key: format!("mcode:{table}:{id}"),
                 agent: Agent::Mcode,
                 session_id,
                 project: workspace.unwrap_or_default(),
@@ -117,6 +146,7 @@ impl Collector for Mcode {
                 cache_read,
                 cache_write,
                 cost_usd: cost.filter(|c| *c > 0.0),
+                host: "local".to_string(),
                 source_unit: unit.id.clone(),
             });
         }

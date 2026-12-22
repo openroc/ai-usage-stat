@@ -1,71 +1,162 @@
 //! Where each agent keeps its data, and where our own cache lives.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
-use crate::model::Agent;
+use crate::agents::AgentConfig;
 
 #[derive(Clone, Debug)]
 pub struct Paths {
     pub home: PathBuf,
     pub data_dir: PathBuf,
-    pub opencode_db: PathBuf,
-    pub dsh_sessions: PathBuf,
+    /// The folders the paths of the agents are built from.
+    pub roots: Roots,
+    /// The agents that are read, and where their files are.
+    pub agents: AgentConfig,
+    /// Why the agent configuration could not be read, when it could not.
+    pub config_error: Option<String>,
     pub dsh_price_book: PathBuf,
-    pub mcode_db: PathBuf,
-    pub mcode_older_db: PathBuf,
-    pub pi_sessions: PathBuf,
-    pub hermes_db: PathBuf,
-    pub hermes_profiles: PathBuf,
     pub hermes_price_book: PathBuf,
-    pub claude_projects: PathBuf,
-    pub openclaude_projects: PathBuf,
-    pub qclaw_agents: PathBuf,
-    pub codewhale_sessions: PathBuf,
-    pub qwen_projects: PathBuf,
-    pub marvis_db: PathBuf,
-    pub kun_db: PathBuf,
-    pub roocode_tasks: PathBuf,
-    pub coworker_db: PathBuf,
-    pub qoder_db: PathBuf,
-    pub omp_sessions: PathBuf,
-    pub deveco_db: PathBuf,
     pub cache_db: PathBuf,
+}
+
+/// The folders a path from the configuration file can be built from.
+#[derive(Clone, Debug)]
+pub struct Roots {
+    /// The home folder of the machine that is read.
+    pub home: PathBuf,
+    /// The data folder: `%LOCALAPPDATA%` on Windows, `~/.local/share` on a
+    /// mirrored home.
+    pub data: PathBuf,
+    /// The roaming folder: `%APPDATA%` on Windows.
+    pub roaming: PathBuf,
+}
+
+impl Roots {
+    /// The folders of this machine.
+    pub fn native(home: PathBuf) -> Roots {
+        let data = dirs::data_local_dir()
+            .or_else(dirs::data_dir)
+            .unwrap_or_else(|| home.join(".local/share"));
+        let roaming = dirs::config_dir().unwrap_or_else(|| home.join(".config"));
+        Roots {
+            home,
+            data,
+            roaming,
+        }
+    }
+
+    /// The folders of a mirrored home, laid out the way the collectors expect.
+    pub fn mirror(home: PathBuf) -> Roots {
+        Roots {
+            roaming: home.join(".appdata-mirror"),
+            data: home.join(".local/share"),
+            home,
+        }
+    }
+
+    /// Turn a path from the configuration file into a path on disk.
+    ///
+    /// `~` is the home folder, `%DATA%` the data folder and `%APPDATA%` the
+    /// roaming folder. Anything else is used as it is, so an absolute path works.
+    pub fn resolve(&self, template: &str) -> PathBuf {
+        if let Some(rest) = strip_root(template, "~") {
+            return self.home.join(rest);
+        }
+        if let Some(rest) = strip_root(template, "%DATA%") {
+            return self.data.join(rest);
+        }
+        if let Some(rest) = strip_root(template, "%APPDATA%") {
+            return self.roaming.join(rest);
+        }
+        PathBuf::from(template)
+    }
+
+    /// The path a template has under the home folder, when it has one.
+    ///
+    /// The paths that are not under the home (a folder of another disk, or the
+    /// roaming folder of Windows) are not there on the machine that is pulled,
+    /// so they are left out.
+    ///
+    /// A file is named with the folder around it, so that what sits beside it
+    /// is pulled as well.
+    pub fn under_home(&self, template: &str) -> Option<String> {
+        let resolved = self.resolve(template);
+        let rest = resolved.strip_prefix(&self.home).ok()?;
+        let mut rest = rest.to_string_lossy().replace('\\', "/");
+        rest = rest.trim_start_matches('/').to_string();
+        if rest.is_empty() {
+            return None;
+        }
+        let last = rest.rsplit('/').next().unwrap_or_default();
+        if last.contains('.') {
+            rest = rest.rsplit_once('/').map(|(dir, _)| dir.to_string()).unwrap_or_default();
+            if rest.is_empty() {
+                return None;
+            }
+        }
+        Some(rest)
+    }
+}
+
+/// The rest of a template after one of the roots, when the template names it.
+///
+/// The root has to be the whole first part of the path, so `~` is the home
+/// folder but `~old` is a folder of its own.
+fn strip_root<'a>(template: &'a str, root: &str) -> Option<&'a str> {
+    let rest = template.strip_prefix(root)?;
+    if rest.is_empty() {
+        return Some(rest);
+    }
+    rest.strip_prefix(['/', '\\'])
 }
 
 impl Paths {
     pub fn detect() -> Paths {
         let home = dirs::home_dir().unwrap_or_else(|| PathBuf::from("."));
-        let data_dir = dirs::data_local_dir()
+        Self::from_home(home, None, true)
+    }
+
+    /// Build paths rooted at `home`. When `data_dir` is None, the local machine's
+    /// data dir is used (so cache/price books stay local even when scanning a mirrored home).
+    /// `native_os` controls whether Windows-local (roaming/localappdata) agent locations
+    /// are resolved from this machine; pass false when scanning a mirrored foreign home.
+    pub fn from_home(home: PathBuf, data_dir: Option<PathBuf>, native_os: bool) -> Paths {
+        let local_data = dirs::data_local_dir()
             .or_else(dirs::data_dir)
             .unwrap_or_else(|| home.join(".local").join("share"));
-        let local = dirs::data_local_dir().unwrap_or_else(|| data_dir.clone());
-        // The roaming folder holds what the VS Code extensions write.
-        let roaming = dirs::config_dir().unwrap_or_else(|| data_dir.clone());
+        let data_dir = data_dir.unwrap_or(local_data.clone());
+        let roots = if native_os {
+            Roots::native(home.clone())
+        } else {
+            Roots::mirror(home.clone())
+        };
+        // The agent configuration is the same for every machine, so it is read from
+        // the data dir of this machine even when a mirrored home is scanned.
+        let (agents, config_error) = match AgentConfig::load_or_default(&AgentConfig::config_path(&data_dir)) {
+            Ok(config) => (config, None),
+            Err(e) => (AgentConfig::defaults(), Some(e)),
+        };
+        // Price books: prefer the scanned home, but fall back to this machine's copies.
+        let local_home = dirs::home_dir().unwrap_or_else(|| PathBuf::from("."));
+        let local_local = dirs::data_local_dir().unwrap_or_else(|| local_data.clone());
+        let dsh_price_book = {
+            let p = home.join(".dsh/storages/dsh-context/price-book.v1.json");
+            if p.exists() { p } else { local_home.join(".dsh/storages/dsh-context/price-book.v1.json") }
+        };
+        let hermes_price_book = {
+            let p = roots.data.join("hermes/models_dev_cache.json");
+            if p.exists() { p } else { local_local.join("hermes/models_dev_cache.json") }
+        };
+        let cache_db = data_dir.join("ai-usage-stat/cache.db");
         Paths {
-            opencode_db: home.join(".local/share/opencode/opencode.db"),
-            dsh_sessions: home.join(".dsh/sessions"),
-            dsh_price_book: home.join(".dsh/storages/dsh-context/price-book.v1.json"),
-            mcode_db: home.join(".minimax/v2/sqlite/runtime-state.sqlite"),
-            mcode_older_db: home.join(".minimax/sqlite.db"),
-            pi_sessions: home.join(".pi/agent/sessions"),
-            hermes_db: local.join("hermes/state.db"),
-            hermes_profiles: local.join("hermes/profiles"),
-            hermes_price_book: local.join("hermes/models_dev_cache.json"),
-            claude_projects: home.join(".claude/projects"),
-            openclaude_projects: home.join(".openclaude/projects"),
-            qclaw_agents: home.join(".qclaw/agents"),
-            codewhale_sessions: home.join(".codewhale/sessions"),
-            qwen_projects: home.join(".qwen/projects"),
-            marvis_db: home.join(".marvis/database/data.db"),
-            kun_db: home.join(".kun/data/index.sqlite3"),
-            roocode_tasks: roaming.join("Code/User/globalStorage/rooveterinaryinc.roo-cline/tasks"),
-            coworker_db: roaming.join("coworker/coworker.db"),
-            qoder_db: roaming.join("Qoder/SharedClientCache/cache/db/local.db"),
-            omp_sessions: home.join(".omp/agent/sessions"),
-            deveco_db: home.join(".local/share/deveco/deveco.db"),
-            cache_db: data_dir.join("ai-usage-stat/cache.db"),
             home,
             data_dir,
+            roots,
+            agents,
+            config_error,
+            dsh_price_book,
+            hermes_price_book,
+            cache_db,
         }
     }
 
@@ -81,66 +172,60 @@ impl Paths {
     }
 }
 
-/// A file or database a collector reads, identified so the cache can tell what changed.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct SourceUnit {
-    pub id: String,
-    pub mtime: i64,
-    pub size: i64,
-}
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-impl SourceUnit {
-    pub fn of(path: &Path) -> Option<SourceUnit> {
-        let meta = std::fs::metadata(path).ok()?;
-        let mtime = meta
-            .modified()
-            .ok()
-            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-            .map(|d| d.as_nanos() as i64)
-            .unwrap_or(0);
-        Some(SourceUnit {
-            id: path.to_string_lossy().into_owned(),
-            mtime,
-            size: meta.len() as i64,
-        })
+    fn windows_roots() -> Roots {
+        Roots {
+            home: PathBuf::from("C:/home/roc"),
+            data: PathBuf::from("C:/home/roc/AppData/Local"),
+            roaming: PathBuf::from("C:/home/roc/AppData/Roaming"),
+        }
+    }
+
+    /// A path from the configuration file is built from the roots.
+    #[test]
+    fn a_path_is_built_from_the_roots() {
+        let roots = windows_roots();
+        assert_eq!(
+            roots.resolve("~/.claude/projects"),
+            PathBuf::from("C:/home/roc/.claude/projects")
+        );
+        assert_eq!(
+            roots.resolve("%DATA%/hermes/state.db"),
+            PathBuf::from("C:/home/roc/AppData/Local/hermes/state.db")
+        );
+        assert_eq!(
+            roots.resolve("%APPDATA%/qoder/db"),
+            PathBuf::from("C:/home/roc/AppData/Roaming/qoder/db")
+        );
+        // A path that is written as it is is used as it is.
+        assert_eq!(roots.resolve("D:/work/.claude"), PathBuf::from("D:/work/.claude"));
+        // A folder that only starts like the home folder is not the home folder.
+        assert_eq!(roots.resolve("~old/data"), PathBuf::from("~old/data"));
+    }
+
+    /// The path under the home folder, which is what a machine is asked for.
+    #[test]
+    fn the_path_under_the_home_folder() {
+        let roots = Roots::mirror(PathBuf::from("C:/mirror/home"));
+        assert_eq!(
+            roots.under_home("~/.claude/projects").as_deref(),
+            Some(".claude/projects")
+        );
+        // A file is asked for with the folder around it, so nothing beside it
+        // is left out.
+        assert_eq!(
+            roots.under_home("~/.local/share/opencode/opencode.db").as_deref(),
+            Some(".local/share/opencode")
+        );
+        assert_eq!(
+            roots.under_home("%DATA%/hermes/state.db").as_deref(),
+            Some(".local/share/hermes")
+        );
+        // A path that is not under the home folder is not there.
+        assert_eq!(roots.under_home("D:/work/.claude").as_deref(), None);
     }
 }
 
-/// Which agent a unit belongs to, used to group units in the cache.
-pub fn agent_of(unit_id: &str) -> Agent {
-    if unit_id.contains("opencode.db") {
-        Agent::OpenCode
-    } else if unit_id.contains("runtime-state.sqlite") || unit_id.contains(".minimax/sqlite.db") {
-        Agent::Mcode
-    } else if unit_id.contains("hermes") {
-        Agent::Hermes
-    } else if unit_id.contains(".dsh") {
-        Agent::Dsh
-    } else if unit_id.contains(".openclaude") {
-        Agent::OpenClaude
-    } else if unit_id.contains(".qclaw") {
-        Agent::QClaw
-    } else if unit_id.contains(".codewhale") {
-        Agent::CodeWhale
-    } else if unit_id.contains(".marvis") {
-        Agent::Marvis
-    } else if unit_id.contains(".kun") {
-        Agent::Kun
-    } else if unit_id.contains("roo-cline") {
-        Agent::RooCode
-    } else if unit_id.contains("coworker") {
-        Agent::Coworker
-    } else if unit_id.contains("Qoder") {
-        Agent::Qoder
-    } else if unit_id.contains(".omp") {
-        Agent::Omp
-    } else if unit_id.contains("deveco") {
-        Agent::Deveco
-    } else if unit_id.contains(".claude") {
-        Agent::ClaudeCode
-    } else if unit_id.contains(".qwen") {
-        Agent::QwenCode
-    } else {
-        Agent::Pi
-    }
-}

@@ -15,8 +15,8 @@ use chrono::{Local, NaiveDateTime, TimeZone};
 use rusqlite::{Connection, OpenFlags};
 
 use crate::model::{Agent, UsageRecord};
-use crate::paths::SourceUnit;
-use crate::sources::Collector;
+use crate::source::SourceUnit;
+use crate::source::Collector;
 
 pub struct Marvis {
     db: PathBuf,
@@ -81,6 +81,7 @@ impl Collector for Marvis {
                 cache_read: cached,
                 cache_write: 0,
                 cost_usd: None,
+                host: "local".to_string(),
                 source_unit: unit.id.clone(),
             });
         }

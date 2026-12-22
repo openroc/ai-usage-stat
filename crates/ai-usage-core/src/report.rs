@@ -1,12 +1,12 @@
 //! Aggregation: the cached records turned into the numbers the UI and the exports show.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 
-use chrono::{Local, TimeZone};
+use chrono::{Datelike, Local, TimeZone};
 use serde::Serialize;
 
 use crate::model::{Agent, UsageRecord};
-use crate::pricing::{PriceBook, PriceMatch, TokenCounts};
+use crate::pricing::{Price, PriceBook, PriceMatch, TokenCounts};
 
 #[derive(Clone, Debug, Default, Serialize)]
 pub struct Totals {
@@ -69,6 +69,7 @@ pub struct Bucket {
 #[derive(Clone, Debug, Serialize)]
 pub struct SessionRow {
     pub session_id: String,
+    pub host: String,
     pub agent: Agent,
     pub project: String,
     pub model: String,
@@ -83,21 +84,58 @@ pub struct Report {
     pub by_model: Vec<Bucket>,
     pub by_project: Vec<Bucket>,
     pub by_day: Vec<Bucket>,
+    pub by_host: Vec<Bucket>,
     pub sessions: Vec<SessionRow>,
 }
 
 /// Builds the report. `book` may be empty, in which case only reported costs are known.
 pub fn build(records: &[UsageRecord], book: &PriceBook) -> Report {
     let mut report = Report::default();
-    let mut agents: BTreeMap<String, Group> = BTreeMap::new();
-    let mut models: BTreeMap<String, Group> = BTreeMap::new();
-    let mut projects: BTreeMap<String, Group> = BTreeMap::new();
-    let mut days: BTreeMap<String, Group> = BTreeMap::new();
-    let mut sessions: BTreeMap<(String, String), SessionRow> = BTreeMap::new();
-    let mut session_ids: std::collections::HashSet<String> = std::collections::HashSet::new();
+    // The same session, model, project and day come back for every record, so each
+    // of them is given a number once and looked up by reference after that. Building
+    // a string per record is what made this slow on a big cache.
+    let mut agents = Interner::new();
+    let mut projects = Interner::new();
+    let mut hosts = Interner::new();
+    let mut agent_groups: BTreeMap<u32, Group> = BTreeMap::new();
+    let mut project_groups: BTreeMap<u32, Group> = BTreeMap::new();
+    let mut host_groups: BTreeMap<u32, Group> = BTreeMap::new();
+    let mut model_groups: BTreeMap<u32, Group> = BTreeMap::new();
+    let mut day_groups: BTreeMap<i32, Group> = BTreeMap::new();
+    // The sessions of a machine, and the rows of the table: a session id is only
+    // unique per machine, and one session can hold rows of two agents.
+    let mut session_numbers: HashMap<String, HashMap<String, u32>> = HashMap::new();
+    let mut session_count = 0u32;
+    let mut row_numbers: HashMap<u32, HashMap<u32, u32>> = HashMap::new();
+    let mut rows: Vec<SessionRow> = Vec::new();
+    // The models and their prices, looked up once per model instead of per record.
+    let mut models: HashMap<String, HashMap<String, Model>> = HashMap::new();
+    let mut model_keys: Vec<String> = Vec::new();
+    let mut days = Days::new();
 
     for record in records {
-        let (price, match_kind) = book.lookup(&record.provider, &record.model);
+        let agent_number = agents.number(record.agent.as_str());
+        let host_number = hosts.number(&record.host);
+        let project_number = projects.number(project_key(&record.project));
+        let model = match models
+            .get(record.provider.as_str())
+            .and_then(|m| m.get(record.model.as_str()))
+        {
+            Some(found) => *found,
+            None => {
+                let found = Model {
+                    number: model_keys.len() as u32,
+                    price: book.lookup(&record.provider, &record.model),
+                };
+                model_keys.push(model_key(&record.provider, &record.model));
+                models
+                    .entry(record.provider.clone())
+                    .or_default()
+                    .insert(record.model.clone(), found);
+                found
+            }
+        };
+        let (price, match_kind) = model.price;
         let cost = book.cost(
             price,
             &TokenCounts {
@@ -136,70 +174,161 @@ pub fn build(records: &[UsageRecord], book: &PriceBook) -> Report {
 
         report.totals.add(&totals);
 
-        agents
-            .entry(record.agent.as_str().to_string())
-            .or_default()
-            .add(&totals, &record.session_id);
-        models
-            .entry(model_key(&record.provider, &record.model))
-            .or_default()
-            .add(&totals, &record.session_id);
-        projects
-            .entry(project_key(&record.project))
-            .or_default()
-            .add(&totals, &record.session_id);
-        days
-            .entry(day_key(record.ts))
-            .or_default()
-            .add(&totals, &record.session_id);
+        // A session id only means something on the machine that produced it, so the
+        // buckets count sessions per host, the same way the totals do.
+        let session_number = match session_numbers
+            .get(record.host.as_str())
+            .and_then(|m| m.get(record.session_id.as_str()))
+        {
+            Some(number) => *number,
+            None => {
+                let number = session_count;
+                session_count += 1;
+                session_numbers
+                    .entry(record.host.clone())
+                    .or_default()
+                    .insert(record.session_id.clone(), number);
+                report.totals.sessions += 1;
+                number
+            }
+        };
 
-        let key = (record.agent.as_str().to_string(), record.session_id.clone());
-        let row = sessions.entry(key).or_insert_with(|| SessionRow {
-            session_id: record.session_id.clone(),
-            agent: record.agent,
-            project: record.project.clone(),
-            model: record.model.clone(),
-            ts: record.ts,
-            totals: Totals::default(),
-        });
+        agent_groups
+            .entry(agent_number)
+            .or_default()
+            .add(&totals, session_number);
+        model_groups
+            .entry(model.number)
+            .or_default()
+            .add(&totals, session_number);
+        project_groups
+            .entry(project_number)
+            .or_default()
+            .add(&totals, session_number);
+        day_groups
+            .entry(days.number(record.ts))
+            .or_default()
+            .add(&totals, session_number);
+        host_groups
+            .entry(host_number)
+            .or_default()
+            .add(&totals, session_number);
+
+        let row_number = match row_numbers
+            .get(&session_number)
+            .and_then(|m| m.get(&agent_number))
+        {
+            Some(number) => *number,
+            None => {
+                let number = rows.len() as u32;
+                rows.push(SessionRow {
+                    session_id: record.session_id.clone(),
+                    host: record.host.clone(),
+                    agent: record.agent,
+                    project: record.project.clone(),
+                    model: record.model.clone(),
+                    ts: record.ts,
+                    totals: Totals::default(),
+                });
+                row_numbers
+                    .entry(session_number)
+                    .or_default()
+                    .insert(agent_number, number);
+                number
+            }
+        };
+        let row = &mut rows[row_number as usize];
         row.totals.add(&totals);
         if record.ts < row.ts {
             row.ts = record.ts;
         }
-        if session_ids.insert(record.session_id.clone()) {
-            report.totals.sessions += 1;
-        }
     }
 
-    report.by_agent = into_buckets(agents);
-    report.by_model = into_buckets(models);
-    report.by_project = into_buckets(projects);
-    report.by_day = into_buckets(days);
-    report.sessions = sessions.into_values().collect();
+    report.by_agent = into_buckets(agent_groups, &agents);
+    report.by_project = into_buckets(project_groups, &projects);
+    report.by_host = into_buckets(host_groups, &hosts);
+    report.by_model = model_keys
+        .iter()
+        .enumerate()
+        .map(|(number, key)| Bucket {
+            key: key.clone(),
+            totals: model_groups
+                .get(&(number as u32))
+                .map(|g| g.totals.clone())
+                .unwrap_or_default(),
+        })
+        .collect();
+    report.by_model.sort_by(|a, b| a.key.cmp(&b.key));
+    report.by_day = day_groups
+        .into_iter()
+        .map(|(day, group)| Bucket {
+            key: day_name(day),
+            totals: group.totals,
+        })
+        .collect();
+    report.sessions = rows;
     report.sessions.sort_by(|a, b| b.ts.cmp(&a.ts));
     report
 }
 
-fn into_buckets(map: BTreeMap<String, Group>) -> Vec<Bucket> {
-    map.into_iter()
-        .map(|(key, group)| Bucket {
-            key,
+/// A model and what its price is.
+#[derive(Clone, Copy)]
+struct Model {
+    number: u32,
+    price: (Price, PriceMatch),
+}
+
+/// Hands out a number for every distinct string, so a value that repeats for every
+/// record is only built once.
+#[derive(Default)]
+struct Interner {
+    numbers: HashMap<String, u32>,
+    values: Vec<String>,
+}
+
+impl Interner {
+    fn new() -> Interner {
+        Interner::default()
+    }
+
+    fn number(&mut self, value: &str) -> u32 {
+        if let Some(number) = self.numbers.get(value) {
+            return *number;
+        }
+        let number = self.values.len() as u32;
+        self.values.push(value.to_string());
+        self.numbers.insert(value.to_string(), number);
+        number
+    }
+
+    fn value(&self, number: u32) -> &str {
+        &self.values[number as usize]
+    }
+}
+
+fn into_buckets(groups: BTreeMap<u32, Group>, names: &Interner) -> Vec<Bucket> {
+    let mut buckets: Vec<Bucket> = groups
+        .into_iter()
+        .map(|(number, group)| Bucket {
+            key: names.value(number).to_string(),
             totals: group.totals,
         })
-        .collect()
+        .collect();
+    buckets.sort_by(|a, b| a.key.cmp(&b.key));
+    buckets
 }
 
 /// A bucket's totals plus the sessions that ran into it.
 #[derive(Default)]
 struct Group {
     totals: Totals,
-    session_ids: std::collections::HashSet<String>,
+    sessions: HashSet<u32>,
 }
 
 impl Group {
-    fn add(&mut self, totals: &Totals, session_id: &str) {
+    fn add(&mut self, totals: &Totals, session: u32) {
         self.totals.add(totals);
-        if self.session_ids.insert(session_id.to_string()) {
+        if self.sessions.insert(session) {
             self.totals.sessions += 1;
         }
     }
@@ -234,6 +363,7 @@ mod tests {
             cache_write: 0,
             cost_usd: None,
             source_unit: "unit".to_string(),
+            host: "local".to_string(),
         }
     }
 
@@ -282,13 +412,112 @@ mod tests {
             t.records
         );
     }
+
+    #[test]
+    fn the_same_session_id_on_two_machines_counts_twice() {
+        let book = PriceBook::default();
+        let mut remote = record("s1", "m1", "p", 100, 10);
+        remote.host = "mac13".to_string();
+        remote.key = "mac13::s1/m1".to_string();
+        let records = vec![record("s1", "m1", "p", 100, 10), remote];
+        let report = build(&records, &book);
+
+        assert_eq!(report.totals.records, 2);
+        assert_eq!(report.totals.sessions, 2);
+        assert_eq!(report.sessions.len(), 2);
+        // The buckets count the session per machine, so they agree with the totals.
+        assert_eq!(report.by_agent[0].totals.sessions, 2);
+        assert_eq!(report.by_model[0].totals.sessions, 2);
+        assert_eq!(report.by_project[0].totals.sessions, 2);
+        assert_eq!(report.by_day[0].totals.sessions, 2);
+        assert_eq!(report.by_host.len(), 2);
+    }
+
+    /// The buckets carry the name of the day, the model and the project.
+    #[test]
+    fn the_buckets_are_named() {
+        let book = PriceBook::default();
+        let mut later = record("s1", "m1", "p", 100, 10);
+        later.ts = 1_700_000_000_000 + 86_400_000;
+        let mut nameless = record("s2", "m2", "", 10, 1);
+        nameless.project = String::new();
+        let records = vec![record("s1", "m1", "p", 100, 10), later, nameless];
+
+        let report = build(&records, &book);
+
+        assert_eq!(report.by_day.len(), 2);
+        assert_eq!(report.by_day[0].key, day_key(1_700_000_000_000));
+        assert_eq!(report.by_day[1].key, day_key(1_700_000_000_000 + 86_400_000));
+        assert_eq!(report.by_model[0].key, "m2");
+        assert_eq!(report.by_model[1].key, "p/m1");
+        assert_eq!(report.by_project[0].key, "(unknown)");
+        assert_eq!(report.by_project[1].key, "C:/work");
+    }
 }
 
-fn project_key(project: &str) -> String {
+fn project_key(project: &str) -> &str {
     if project.is_empty() {
-        "(unknown)".to_string()
+        "(unknown)"
     } else {
-        project.to_string()
+        project
+    }
+}
+
+/// The local calendar day of a timestamp, as a number of days.
+///
+/// The day of a record is asked for on every record, and a timezone lookup is not
+/// cheap, so the day that was asked for last is kept: the records of a day all
+/// fall in it, and the lookup is a comparison.
+struct Days {
+    start: i64,
+    end: i64,
+    number: i32,
+}
+
+impl Days {
+    fn new() -> Days {
+        Days {
+            start: 0,
+            end: 0,
+            number: i32::MIN,
+        }
+    }
+
+    fn number(&mut self, ts: i64) -> i32 {
+        if ts >= self.start && ts < self.end {
+            return self.number;
+        }
+        let Some(dt) = Local.timestamp_millis_opt(ts).single() else {
+            return i32::MIN;
+        };
+        let date = dt.date_naive();
+        let number = date.num_days_from_ce();
+        let start = date
+            .and_hms_opt(0, 0, 0)
+            .and_then(|d| d.and_local_timezone(Local).single())
+            .map(|d| d.timestamp_millis())
+            .unwrap_or(ts);
+        let end = date
+            .succ_opt()
+            .and_then(|d| d.and_hms_opt(0, 0, 0))
+            .and_then(|d| d.and_local_timezone(Local).single())
+            .map(|d| d.timestamp_millis())
+            .unwrap_or(start + 86_400_000);
+        self.start = start;
+        self.end = end;
+        self.number = number;
+        number
+    }
+}
+
+/// The name of a day number, as `YYYY-MM-DD`.
+fn day_name(day: i32) -> String {
+    if day == i32::MIN {
+        return "????-??-??".to_string();
+    }
+    match chrono::NaiveDate::from_num_days_from_ce_opt(day) {
+        Some(date) => date.format("%Y-%m-%d").to_string(),
+        None => "????-??-??".to_string(),
     }
 }
 

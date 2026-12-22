@@ -10,8 +10,9 @@ use std::path::PathBuf;
 use serde_json::Value;
 
 use crate::model::{Agent, UsageRecord};
-use crate::paths::SourceUnit;
-use crate::sources::{Collector, collect_jsonl_files, parse_iso_millis};
+use crate::source::SourceUnit;
+use crate::source::Collector;
+use crate::sources::{collect_jsonl_files, parse_iso_millis};
 
 pub struct Omp {
     root: PathBuf,
@@ -126,6 +127,7 @@ fn build_record(
         cache_read,
         cache_write,
         cost_usd: cost,
+        host: "local".to_string(),
         source_unit: source_unit.to_string(),
     })
 }

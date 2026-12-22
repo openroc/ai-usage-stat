@@ -13,8 +13,8 @@ use rusqlite::{Connection, OpenFlags};
 use serde_json::Value;
 
 use crate::model::{Agent, UsageRecord};
-use crate::paths::SourceUnit;
-use crate::sources::Collector;
+use crate::source::SourceUnit;
+use crate::source::Collector;
 
 pub struct Qoder {
     db: PathBuf,
@@ -105,6 +105,7 @@ fn build_record(
         cache_read: cached,
         cache_write: 0,
         cost_usd: None,
+        host: "local".to_string(),
         source_unit: source_unit.to_string(),
     })
 }

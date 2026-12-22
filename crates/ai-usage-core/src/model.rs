@@ -32,10 +32,11 @@ pub enum Agent {
     Qoder,
     Omp,
     Deveco,
+    EasyClaw,
 }
 
 impl Agent {
-    pub const ALL: [Agent; 17] = [
+    pub const ALL: [Agent; 18] = [
         Agent::OpenCode,
         Agent::Dsh,
         Agent::Mcode,
@@ -53,6 +54,7 @@ impl Agent {
         Agent::Qoder,
         Agent::Omp,
         Agent::Deveco,
+        Agent::EasyClaw,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -74,6 +76,7 @@ impl Agent {
             Agent::Qoder => "qoder",
             Agent::Omp => "omp",
             Agent::Deveco => "deveco",
+            Agent::EasyClaw => "easyclaw",
         }
     }
 
@@ -97,6 +100,7 @@ impl Agent {
             Agent::Qoder => "Qoder",
             Agent::Omp => "OMP",
             Agent::Deveco => "deveco",
+            Agent::EasyClaw => "EasyClaw",
         }
     }
 
@@ -129,6 +133,13 @@ pub struct UsageRecord {
     pub cost_usd: Option<f64>,
     /// The unit of work this record was read from (a file path, a database path).
     pub source_unit: String,
+    /// Which machine this record came from ("local", "mac13", ...).
+    #[serde(default = "default_host")]
+    pub host: String,
+}
+
+fn default_host() -> String {
+    "local".to_string()
 }
 
 impl UsageRecord {

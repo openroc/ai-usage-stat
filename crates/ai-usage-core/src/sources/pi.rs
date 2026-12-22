@@ -8,8 +8,9 @@ use std::path::PathBuf;
 use serde_json::Value;
 
 use crate::model::{Agent, UsageRecord};
-use crate::paths::SourceUnit;
-use crate::sources::{Collector, collect_jsonl_files, parse_iso_millis};
+use crate::source::SourceUnit;
+use crate::source::Collector;
+use crate::sources::{collect_jsonl_files, parse_iso_millis};
 
 pub struct Pi {
     root: PathBuf,
@@ -92,6 +93,7 @@ impl Collector for Pi {
                         cache_read,
                         cache_write,
                         cost_usd: cost,
+                        host: "local".to_string(),
                         source_unit: unit.id.clone(),
                     });
                 }
