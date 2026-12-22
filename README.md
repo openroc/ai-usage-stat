@@ -119,6 +119,25 @@ The machine list is the one the GUI keeps (`remotes.json` under the data
 directory), so a machine added in the window can be pulled from the command line
 too.
 
+The files travel with rsync, so only the changed files travel. The rsync of
+this side is the one installed here, or the one of **WSL**: the paths are handed
+to it in its own terms (`R:\temp` is `/mnt/r/temp` there), and it reaches the
+machine with the ssh of WSL and the key the machine is configured with. That
+key is copied into WSL while the pull lasts, because the ssh of WSL refuses a
+key that the Windows drive shows as readable by everyone.
+
+Every path travels on its own, and the paths that do not write to the same
+place travel at the same time, so the machine works on several of them at
+once. A machine without an rsync is pulled with a tar pipe over ssh instead
+(`ssh+tar`).
+
+The rsync of the machine is looked for in the places it is usually installed
+and not only on the path, as the session of a machine often does not have the
+whole path: a rsync installed by a package manager is often the newer one, and
+the one of the system the older, so the newer one is the one that is used. On
+macOS that is `/usr/local/bin/rsync` (or `/opt/homebrew/bin/rsync` on an
+Apple Silicon), which `brew install rsync` puts there.
+
 ### Cost: three different numbers
 
 Most of these agents run on a subscription, so they report `cost = 0` for every

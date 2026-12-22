@@ -1,12 +1,15 @@
 //! Remote machines: pull their agent files over ssh, then count them here.
 //!
 //! A remote machine is a name, an ssh target and a home directory. Its agent
-//! files are mirrored into a local folder with rsync, or with a tar pipe over
-//! ssh when rsync is not installed, and the mirror is then read like a home
-//! directory. Every rescan syncs again, so only the changed files travel.
+//! files are mirrored into a local folder with rsync, with the rsync of WSL when
+//! this machine has none, or with a tar pipe over ssh, and the mirror is then
+//! read like a home directory. Every rescan syncs again, so only the changed
+//! files travel.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::OnceLock;
 use std::time::Instant;
 
 use serde::{Deserialize, Serialize};
@@ -17,6 +20,10 @@ use crate::paths::{Paths, Roots};
 fn default_port() -> u16 {
     22
 }
+
+/// How many paths of one machine travel at the same time, so a machine does
+/// not get too many connections at once.
+const SYNC_PARALLEL: usize = 6;
 
 fn default_enabled() -> bool {
     true
@@ -230,7 +237,7 @@ pub fn default_mirror(name: &str) -> PathBuf {
 #[derive(Clone, Debug, Default)]
 pub struct SyncReport {
     pub name: String,
-    /// `rsync` or `ssh+tar`.
+    /// `rsync`, `wsl+rsync` or `ssh+tar`.
     pub method: String,
     pub files: usize,
     pub bytes: u64,
@@ -255,7 +262,7 @@ pub fn sync(machine: &RemoteMachine, agents: &AgentConfig) -> Result<SyncReport,
     sync_with(machine, agents, true)
 }
 
-/// Pulls the agent files of one machine, with rsync when it is there.
+/// Pulls the agent files of one machine, with rsync when there is one.
 fn sync_with(
     machine: &RemoteMachine,
     agents: &AgentConfig,
@@ -264,9 +271,26 @@ fn sync_with(
     let started = Instant::now();
     let home = machine.mirror_home();
     std::fs::create_dir_all(&home).map_err(|e| format!("{}: {e}", home.display()))?;
-    let (method, files, bytes) = if prefer_rsync && rsync_available() {
-        let (files, bytes) = sync_rsync(machine, agents)?;
-        ("rsync".to_string(), files, bytes)
+    let (method, files, bytes) = if prefer_rsync {
+        // The machine is asked for its rsync while the one of this side is
+        // prepared, as the two have to wait for each other anyway.
+        let (remote, local) = std::thread::scope(|scope| {
+            let remote = scope.spawn(|| remote_rsync(machine));
+            let local = scope.spawn(|| local_rsync(machine));
+            (remote.join().unwrap_or(None), local.join().unwrap_or(None))
+        });
+        match (local, remote) {
+            // The machine has an rsync, so the paths travel with it.
+            (Some(rsync), Some(path)) => {
+                let (files, bytes) = sync_rsync(&rsync, machine, agents, &path)?;
+                (rsync.name(), files, bytes)
+            }
+            // Without an rsync on both sides the files come over a tar pipe.
+            _ => {
+                let (files, bytes) = sync_tar(machine, agents)?;
+                ("ssh+tar".to_string(), files, bytes)
+            }
+        }
     } else {
         let (files, bytes) = sync_tar(machine, agents)?;
         ("ssh+tar".to_string(), files, bytes)
@@ -278,6 +302,76 @@ fn sync_with(
         bytes,
         elapsed_ms: started.elapsed().as_millis() as u64,
     })
+}
+
+/// The rsync on the remote machine, with the path it was found at.
+///
+/// The rsync is looked for where it is usually installed and not only on the
+/// path, as the session of a machine often does not have the whole path. A
+/// rsync installed by a package manager is often the newer one, and the one of
+/// the system the older, so the newer one is the one that is taken.
+fn remote_rsync(machine: &RemoteMachine) -> Option<String> {
+    let mut command = machine.ssh_command();
+    command.arg(
+        "for c in rsync /usr/local/bin/rsync /opt/homebrew/bin/rsync /usr/local/opt/rsync/bin/rsync; do \
+         p=$(command -v \"$c\" 2>/dev/null) || p=\"$c\"; \
+         [ -x \"$p\" ] || continue; \
+         echo \"$p|$($p --version 2>/dev/null | head -1)\"; \
+         done",
+    );
+    let Ok(output) = command.output() else {
+        return None;
+    };
+    if !output.status.success() {
+        return None;
+    }
+    let text = String::from_utf8_lossy(&output.stdout);
+    let mut old: Option<String> = None;
+    for line in text.lines() {
+        let Some((path, version)) = line.split_once('|') else {
+            continue;
+        };
+        let path = path.trim().to_string();
+        match remote_rsync_version(version) {
+            0 => {}
+            1 | 2 => {
+                if old.is_none() {
+                    old = Some(path);
+                }
+            }
+            _ => return Some(path),
+        }
+    }
+    old
+}
+
+
+/// The major version of the rsync that reports this line, or 0 when there is
+/// none.
+fn remote_rsync_version(text: &str) -> u32 {
+    // The line reads "rsync  version 3.5.2  protocol version 33".
+    let mut parts = text.split_whitespace();
+    while let Some(part) = parts.next() {
+        if part == "version" {
+            if let Some(number) = parts.next() {
+                let major = number.split('.').next().unwrap_or("");
+                return major.parse().unwrap_or(0);
+            }
+            break;
+        }
+    }
+    0
+}
+
+/// The rsync of this side: the one installed here, or the one in WSL.
+fn local_rsync(machine: &RemoteMachine) -> Option<Rsync> {
+    if rsync_available() {
+        return Some(Rsync::Native);
+    }
+    if !wsl_rsync_available() {
+        return None;
+    }
+    wsl_rsync(machine).ok()
 }
 
 /// Checks that the machine answers over ssh, and returns its home directory.
@@ -306,49 +400,194 @@ pub fn mirrored_paths(machine: &RemoteMachine) -> Paths {
     Paths::from_home(machine.mirror_home(), None, false)
 }
 
-/// The rsync include rules that pull one path and the folders above it.
-fn include_rules(path: &str) -> Vec<String> {
-    let mut rules = Vec::new();
-    let mut acc = String::new();
-    for part in path.split('/').filter(|p| !p.is_empty()) {
-        acc.push('/');
-        acc.push_str(part);
-        rules.push(format!("{acc}/"));
+/// The rsync that pulls the files: the one installed here, or the one in WSL.
+enum Rsync {
+    /// The rsync that is installed on this machine.
+    Native,
+    /// The rsync inside WSL, which reads the paths in its own terms.
+    Wsl { key: Option<WslKey> },
+}
+
+impl Rsync {
+    /// The name of the way the files travel, for the report.
+    fn name(&self) -> String {
+        match self {
+            Rsync::Native => "rsync".to_string(),
+            Rsync::Wsl { .. } => "wsl+rsync".to_string(),
+        }
     }
-    rules.push(acc.clone());
-    rules.push(format!("{acc}/***"));
-    rules
+
+    /// The ssh command rsync uses to reach the machine.
+    fn ssh_shell(&self, machine: &RemoteMachine) -> String {
+        match self {
+            Rsync::Native => machine.ssh_shell(),
+            Rsync::Wsl { key } => {
+                // The ssh of WSL, with the key the machine is configured with.
+                let mut parts = vec!["ssh".to_string()];
+                parts.push("-p".to_string());
+                parts.push(machine.port.to_string());
+                for option in [
+                    "BatchMode=yes",
+                    "ConnectTimeout=10",
+                    "StrictHostKeyChecking=accept-new",
+                ] {
+                    parts.push("-o".to_string());
+                    parts.push(option.to_string());
+                }
+                if let Some(key) = key {
+                    parts.push("-i".to_string());
+                    parts.push(key.path.clone());
+                }
+                parts.join(" ")
+            }
+        }
+    }
+
+    /// The command that runs rsync with these arguments.
+    fn command(&self, args: &[String]) -> Command {
+        let mut command = match self {
+            Rsync::Native => Command::new("rsync"),
+            Rsync::Wsl { .. } => {
+                let mut command = Command::new("wsl.exe");
+                command.arg("-e").arg("rsync");
+                command
+            }
+        };
+        command.args(args);
+        without_console(&mut command);
+        command
+    }
+
+    /// Where the files land, in the terms of this rsync.
+    fn destination(&self, machine: &RemoteMachine) -> Result<String, String> {
+        let home = machine.mirror_home();
+        match self {
+            Rsync::Native => Ok(home.to_string_lossy().replace('\\', "/")),
+            Rsync::Wsl { .. } => wsl_path(&home).ok_or_else(|| {
+                "the mirror is not on a drive, so WSL cannot write to it".to_string()
+            }),
+        }
+    }
 }
 
 /// The rsync command line that pulls one machine, so it can be read and checked.
-pub fn rsync_arguments(machine: &RemoteMachine, agents: &AgentConfig) -> Vec<String> {
+///
+/// The paths are given one by one, instead of one rule for each of them, as
+/// the rules of a new rsync do not reach an old one over the wire.
+fn rsync_arguments(
+    rsync: &Rsync,
+    machine: &RemoteMachine,
+    paths: &[String],
+    remote_rsync: &str,
+) -> Result<Vec<String>, String> {
     let mut args = vec![
         "-a".to_string(),
         "--delete".to_string(),
         "--partial".to_string(),
         "--prune-empty-dirs".to_string(),
         "--out-format=%l".to_string(),
+        // The paths keep the place they have under the home, so the collectors
+        // find them where they expect them.
+        "--relative".to_string(),
     ];
-    for path in machine.sync_paths(agents) {
-        for rule in include_rules(&path) {
-            args.push(format!("--include={rule}"));
-        }
-    }
-    args.push("--exclude=*".to_string());
+    // The machine starts in its home, so the paths are relative to it.
+    args.push(format!(
+        "--rsync-path=cd {} && {}",
+        quote(machine.remote_home.trim_end_matches('/')),
+        quote(remote_rsync)
+    ));
     args.push("-e".to_string());
-    args.push(machine.ssh_shell());
-    args.push(format!("{}:{}", machine.target, machine.remote_home.trim_end_matches('/')));
-    args.push(machine.mirror_home().to_string_lossy().replace('\\', "/"));
-    args
+    args.push(rsync.ssh_shell(machine));
+    for path in paths {
+        args.push(format!("{}:./{path}", machine.target));
+    }
+    args.push(rsync.destination(machine)?);
+    Ok(args)
+}
+
+/// The paths the remote really has, so a missing one is not a failure.
+fn remote_paths(machine: &RemoteMachine, agents: &AgentConfig) -> Result<Vec<String>, String> {
+    let mut list = String::new();
+    for path in machine.sync_paths(agents) {
+        list.push(' ');
+        list.push_str(&quote(&path));
+    }
+    let command = format!(
+        "cd {home} || exit 9; \
+         for p in{list}; do [ -e \"$p\" ] && echo \"$p\"; done; exit 0",
+        home = quote(machine.remote_home.trim_end_matches('/')),
+        list = list,
+    );
+    let mut ssh = machine.ssh_command();
+    ssh.arg(command);
+    let output = ssh.output().map_err(|e| format!("ssh: {e}"))?;
+    if !output.status.success() {
+        let message = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        return Err(if message.is_empty() { "ssh failed".to_string() } else { message });
+    }
+    let text = String::from_utf8_lossy(&output.stdout);
+    Ok(text
+        .lines()
+        .map(|line| line.trim().to_string())
+        .filter(|line| !line.is_empty())
+        .collect())
 }
 
 /// Syncs with rsync, so only the changed files travel.
-fn sync_rsync(machine: &RemoteMachine, agents: &AgentConfig) -> Result<(usize, u64), String> {
-    let mut command = Command::new("rsync");
-    command.args(rsync_arguments(machine, agents));
-    without_console(&mut command);
+///
+/// Every path travels alone, and the paths that do not write to the same place
+/// travel at the same time, so the pull does not wait for one path after the
+/// other.
+fn sync_rsync(
+    rsync: &Rsync,
+    machine: &RemoteMachine,
+    agents: &AgentConfig,
+    remote_rsync: &str,
+) -> Result<(usize, u64), String> {
+    let paths = remote_paths(machine, agents)?;
+    let groups = path_groups(&paths);
+    let mut files = 0usize;
+    let mut bytes = 0u64;
+    for chunk in groups.chunks(SYNC_PARALLEL) {
+        let results: Vec<Result<(usize, u64), String>> = std::thread::scope(|scope| {
+            let handles: Vec<_> = chunk
+                .iter()
+                .map(|group| {
+                    scope.spawn(move || sync_group(rsync, machine, group, remote_rsync))
+                })
+                .collect();
+            handles
+                .into_iter()
+                .map(|handle| handle.join().unwrap_or_else(|_| Err("the pull panicked".to_string())))
+                .collect()
+        });
+        for result in results {
+            let (group_files, group_bytes) = result?;
+            files += group_files;
+            bytes += group_bytes;
+        }
+    }
+    Ok((files, bytes))
+}
+
+/// Pulls one group of paths with rsync.
+fn sync_group(
+    rsync: &Rsync,
+    machine: &RemoteMachine,
+    paths: &[String],
+    remote_rsync: &str,
+) -> Result<(usize, u64), String> {
+    let args = rsync_arguments(rsync, machine, paths, remote_rsync)?;
+    run_rsync(rsync, &args)
+}
+
+/// Runs rsync with these arguments and counts what it brought.
+fn run_rsync(rsync: &Rsync, args: &[String]) -> Result<(usize, u64), String> {
+    let mut command = rsync.command(args);
     let output = command.output().map_err(|e| format!("rsync: {e}"))?;
-    if !output.status.success() {
+    // The code 23 means that some files could not be taken, so the rest is
+    // there and the pull is not a failure.
+    if !output.status.success() && output.status.code() != Some(23) {
         let message = String::from_utf8_lossy(&output.stderr).trim().to_string();
         return Err(if message.is_empty() { "rsync failed".to_string() } else { message });
     }
@@ -362,6 +601,127 @@ fn sync_rsync(machine: &RemoteMachine, agents: &AgentConfig) -> Result<(usize, u
         }
     }
     Ok((files, bytes))
+}
+
+/// The paths in groups that do not overlap, so they can be pulled at the same
+/// time.
+///
+/// A path inside another one has to travel with it, as the two write to the
+/// same place.
+fn path_groups(paths: &[String]) -> Vec<Vec<String>> {
+    let mut sorted: Vec<&String> = paths.iter().collect();
+    // A path comes before the ones inside it.
+    sorted.sort();
+    let mut groups: Vec<Vec<String>> = Vec::new();
+    for path in sorted {
+        let inside = groups.iter_mut().find(|group| {
+            group.iter().any(|other| path.starts_with(&format!("{other}/")))
+        });
+        match inside {
+            Some(group) => group.push(path.clone()),
+            None => groups.push(vec![path.clone()]),
+        }
+    }
+    groups
+}
+
+/// The WSL path of a Windows path: `C:\Users\roc` is `/mnt/c/Users/roc`.
+///
+/// The Windows drives are mounted in WSL under `/mnt`, with the letter of the
+/// drive in lower case. A path that is not on a drive has no WSL path.
+fn wsl_path(path: &Path) -> Option<String> {
+    let text = path.to_string_lossy().replace('\\', "/");
+    let mut parts = text.split('/');
+    let drive = parts.next()?;
+    let letter = drive.chars().next()?.to_ascii_lowercase();
+    if drive.len() != 2 || !drive.ends_with(':') || !letter.is_ascii_alphabetic() {
+        return None;
+    }
+    let rest: Vec<&str> = parts.collect();
+    Some(format!("/mnt/{letter}/{}", rest.join("/")))
+}
+
+/// The private key inside WSL, where ssh is willing to read it.
+struct WslKey {
+    /// The path of the copy inside WSL.
+    path: String,
+}
+
+impl Drop for WslKey {
+    fn drop(&mut self) {
+        let mut command = Command::new("wsl.exe");
+        command.arg("-e").arg("rm").arg("-f").arg(&self.path);
+        without_console(&mut command);
+        let _ = command
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+    }
+}
+
+/// The rsync of WSL, with the key the machine is configured with.
+///
+/// WSL's ssh refuses a key that others may read, and a file on a Windows
+/// drive is readable by everyone, so the key is copied into WSL with the
+/// permissions ssh wants. Without a key in the configuration the ssh of WSL
+/// uses its own.
+fn wsl_rsync(machine: &RemoteMachine) -> Result<Rsync, String> {
+    // The mirror has to be on a drive, as WSL only knows those.
+    wsl_path(&machine.mirror_home()).ok_or_else(|| {
+        "the mirror is not on a drive, so WSL cannot write to it".to_string()
+    })?;
+    let mut key = None;
+    if let Some(identity) = &machine.identity {
+        let identity = identity.trim();
+        if !identity.is_empty() {
+            let source = wsl_path(Path::new(identity)).ok_or_else(|| {
+                format!("the key {identity} is not on a drive, so WSL cannot read it")
+            })?;
+            // The name is of its own, so two machines never share a copy.
+            static COUNTER: AtomicUsize = AtomicUsize::new(0);
+            let copy = format!(
+                "/tmp/ai-usage-stat-key-{}-{}",
+                std::process::id(),
+                COUNTER.fetch_add(1, Ordering::Relaxed)
+            );
+            wsl_sh(&format!(
+                "cp {source} {copy} && chmod 600 {copy}",
+                source = quote(&source),
+                copy = quote(&copy)
+            ))?;
+            key = Some(WslKey { path: copy });
+        }
+    }
+    Ok(Rsync::Wsl { key })
+}
+
+/// Runs a shell command inside WSL.
+fn wsl_sh(command: &str) -> Result<(), String> {
+    let mut process = Command::new("wsl.exe");
+    process.arg("-e").arg("sh").arg("-c").arg(command);
+    without_console(&mut process);
+    let output = process.output().map_err(|e| format!("wsl: {e}"))?;
+    if !output.status.success() {
+        let message = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        return Err(if message.is_empty() { "wsl failed".to_string() } else { message });
+    }
+    Ok(())
+}
+
+/// Whether WSL has an rsync that can be used.
+fn wsl_rsync_available() -> bool {
+    static AVAILABLE: OnceLock<bool> = OnceLock::new();
+    *AVAILABLE.get_or_init(|| {
+        let mut command = Command::new("wsl.exe");
+        command.arg("-e").arg("rsync").arg("--version");
+        without_console(&mut command);
+        command
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .map(|status| status.success())
+            .unwrap_or(false)
+    })
 }
 
 /// The command that runs on the remote and streams the files we want.
@@ -575,13 +935,90 @@ mod tests {
             extra_paths: Vec::new(),
             enabled: true,
         };
-        let args = rsync_arguments(&machine, &AgentConfig::defaults());
-        assert!(args.contains(&"--include=/.claude/projects/***".to_string()));
-        assert!(args.contains(&"--include=/.local/share/opencode/***".to_string()));
-        assert!(args.contains(&"--exclude=*".to_string()));
-        assert!(args.contains(&"user@host:/home/user".to_string()));
+        let paths = vec![".claude/projects".to_string()];
+        let args = rsync_arguments(&Rsync::Native, &machine, &paths, "/usr/bin/rsync").expect("arguments");
+        assert!(args.contains(&"user@host:./.claude/projects".to_string()));
+        assert!(args
+            .iter()
+            .any(|a| a == "--rsync-path=cd /home/user && /usr/bin/rsync"));
         assert!(args.iter().any(|a| a.contains("-p 2222")));
         assert_eq!(args.last().unwrap(), "C:/tmp/mirror/home");
+    }
+
+    /// The version on the machine tells which one is the better rsync.
+    #[test]
+    fn the_version_of_the_machine_is_read() {
+        assert_eq!(remote_rsync_version("rsync  version 3.5.2  protocol version 33"), 3);
+        assert_eq!(remote_rsync_version("rsync  version 2.6.9  protocol version 29"), 2);
+        assert_eq!(remote_rsync_version(""), 0);
+    }
+
+    /// The rsync of WSL reads the mirror and the key in WSL's own terms.
+    #[test]
+    fn wsl_rsync_arguments_use_the_wsl_paths() {
+        let machine = RemoteMachine {
+            name: "server".to_string(),
+            target: "user@host".to_string(),
+            port: 2222,
+            identity: None,
+            remote_home: "/home/user".to_string(),
+            mirror: PathBuf::from("C:/tmp/mirror"),
+            extra_paths: Vec::new(),
+            enabled: true,
+        };
+        let paths = vec![".claude/projects".to_string()];
+        let key = WslKey {
+            path: "/tmp/ai-usage-stat-key-1".to_string(),
+        };
+        let args = rsync_arguments(
+            &Rsync::Wsl { key: Some(key) },
+            &machine,
+            &paths,
+            "/usr/bin/rsync",
+        )
+        .expect("arguments");
+        assert!(args.contains(&"user@host:./.claude/projects".to_string()));
+        assert_eq!(args.last().unwrap(), "/mnt/c/tmp/mirror/home");
+        let ssh = args.iter().find(|a| a.starts_with("ssh ")).unwrap();
+        assert!(ssh.contains("-i /tmp/ai-usage-stat-key-1"));
+    }
+
+    /// A path inside another one travels with it, as the two write to the
+    /// same place.
+    #[test]
+    fn nested_paths_travel_together() {
+        let paths = vec![
+            ".claude/projects".to_string(),
+            ".claude".to_string(),
+            ".pi/sessions".to_string(),
+        ];
+        let groups = path_groups(&paths);
+        assert_eq!(groups.len(), 2);
+        let claude = groups
+            .iter()
+            .find(|group| group.contains(&".claude".to_string()))
+            .expect("the group of .claude");
+        assert!(claude.contains(&".claude/projects".to_string()));
+        let pi = groups
+            .iter()
+            .find(|group| group.contains(&".pi/sessions".to_string()))
+            .expect("the group of .pi");
+        assert_eq!(pi.len(), 1);
+    }
+
+    /// A Windows path is a WSL path under `/mnt`.
+    #[test]
+    fn a_windows_path_becomes_a_wsl_path() {
+        assert_eq!(
+            wsl_path(Path::new(r"C:\Users\roc\.ssh\id_rsa")).unwrap(),
+            "/mnt/c/Users/roc/.ssh/id_rsa"
+        );
+        assert_eq!(
+            wsl_path(Path::new("R:/temp/mac13")).unwrap(),
+            "/mnt/r/temp/mac13"
+        );
+        // A path that is not on a drive has no WSL path.
+        assert!(wsl_path(Path::new(r"\\server\share\key")).is_none());
     }
 
     /// The tar command runs on macOS too, which has no find with -maxdepth.
