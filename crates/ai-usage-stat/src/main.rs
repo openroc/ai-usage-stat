@@ -8,7 +8,7 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 use std::borrow::Cow;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use ai_usage_core::remote;
 use ai_usage_core::{
@@ -312,7 +312,8 @@ impl State {
             table: rune_kit::TableState::new().key("sessions"),
             agents,
             excluded: Vec::new(),
-            days: None,
+            // The last seven days is what is shown first.
+            days: Some(7),
             host: None,
             hosts,
             remotes,
@@ -751,6 +752,23 @@ impl State {
         }
     }
 
+    /// Opens the folder that holds the agent configuration file.
+    fn open_agents_folder(&mut self) {
+        let path = AgentConfig::config_path(&self.paths.data_dir);
+        let Some(folder) = path.parent().map(|p| p.to_path_buf()) else {
+            self.status = "The agent configuration file has no folder".to_string();
+            return;
+        };
+        if !folder.is_dir() {
+            self.status = format!("There is no folder {} yet", folder.display());
+            return;
+        }
+        match open_folder(&folder) {
+            Ok(()) => self.status = format!("Opened {}", folder.display()),
+            Err(e) => self.status = format!("Could not open {}: {e}", folder.display()),
+        }
+    }
+
     fn export(&mut self, format: ExportFormat) {
         let dir = self.paths.data_dir.join("ai-usage-stat");
         let _ = std::fs::create_dir_all(&dir);
@@ -850,8 +868,8 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
                 .key("window")
                 .gap(6.0)
                 .child(window_button(s, &kit, "All", None))
-                .child(window_button(s, &kit, "7天", Some(7)))
-                .child(window_button(s, &kit, "30天", Some(30))),
+                .child(window_button(s, &kit, "7d", Some(7)))
+                .child(window_button(s, &kit, "30d", Some(30))),
         )
         .child(
             Button::new(if s.scanning { "Scanning..." } else { "Rescan" })
@@ -974,11 +992,11 @@ fn sidebar(s: &State, kit: &Kit) -> El {
                 .scroll(rune::ScrollSpec::default())
                 .gap(12.0)
                 .padding(14.0)
+                .child(text("Machines").font(kit.ty.small_medium).color(c.text_muted))
+                .child(host_list(s, kit))
                 .child(text("Agents").font(kit.ty.small_medium).color(c.text_muted))
                 .child(list)
                 .child(agent_config_note(s, kit))
-                .child(text("Machines").font(kit.ty.small_medium).color(c.text_muted))
-                .child(host_list(s, kit))
                 .child(text("Remotes").font(kit.ty.small_medium).color(c.text_muted))
                 .child(remote_list(s, kit))
                 .child(
@@ -991,10 +1009,44 @@ fn sidebar(s: &State, kit: &Kit) -> El {
         )
 }
 
-/// What to say about the agent configuration file.
+/// Opens a folder in the file manager of the system.
+///
+/// The file manager gets no console window of its own, so the window of the
+/// program stays the only one on the screen.
+fn open_folder(folder: &Path) -> Result<(), String> {
+    #[cfg(windows)]
+    let mut command = {
+        let mut command = std::process::Command::new("explorer");
+        command.arg(folder);
+        command
+    };
+    #[cfg(target_os = "macos")]
+    let mut command = {
+        let mut command = std::process::Command::new("open");
+        command.arg(folder);
+        command
+    };
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let mut command = {
+        let mut command = std::process::Command::new("xdg-open");
+        command.arg(folder);
+        command
+    };
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        // CREATE_NO_WINDOW: the child runs without a console of its own.
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
+    command.spawn().map(|_| ()).map_err(|e| e.to_string())
+}
+
+/// What to say about the agent configuration file, and the button that opens
+/// the folder it is in.
 fn agent_config_note(s: &State, kit: &Kit) -> El {
     let c = &kit.c;
-    let mut note = col().key("agent-config").gap(2.0).w_full();
+    let mut note = col().key("agent-config").gap(6.0).w_full();
     if let Some(error) = &s.paths.config_error {
         note = note.child(text(error.clone()).font(kit.ty.small).color(c.danger.fg));
     }
@@ -1008,7 +1060,14 @@ fn agent_config_note(s: &State, kit: &Kit) -> El {
     }
     let path = AgentConfig::config_path(&s.paths.data_dir);
     note = note.child(
-        text(format!("agents.json · {}", path.display()))
+        Button::new("Open agents.json")
+            .variant(ButtonVariant::Neutral)
+            .on_press(|s: &mut State| s.open_agents_folder())
+            .build(kit)
+            .key("open-agents-json"),
+    );
+    note = note.child(
+        text(path.display().to_string())
             .font(kit.ty.small)
             .color(c.text_muted)
             .truncate(),

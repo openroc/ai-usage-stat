@@ -139,16 +139,18 @@ all-zero price, are counted separately rather than priced at zero. The four coun
 cargo run --release -p ai-usage-stat
 ```
 
-The window shows a header with the scan status, the time window (all / 7天 / 30天)
-and the export buttons, a sidebar with the agent toggles and the list of machines,
-four KPI cards, a daily token chart, a top-model chart, and a sortable table of
-sessions with the machine each session ran on.
+The window shows a header with the scan status, the time window (All / 7d / 30d,
+the last seven days to begin with) and the export buttons, a sidebar with the
+list of machines, the agent toggles and the remote machines, four KPI cards, a
+daily token chart, a top-model chart, and a sortable table of sessions with the
+machine each session ran on.
 
 The sidebar lists every machine the cache knows about. "All machines" shows the
 totals of all of them, picking one shows only that machine. The agent list
 follows the machine that is shown: only the agents that have something in the
 cache for it are listed, busiest first, so a machine that never ran one agent
-does not show it as a zero.
+does not show it as a zero. Under the agents there is a button that opens the
+folder the agent configuration file is in.
 
 While the numbers of a machine are still on their way, its button turns a
 spinner, so a machine that takes a while does not look like a stuck one.
