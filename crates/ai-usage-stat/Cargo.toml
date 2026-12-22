@@ -26,3 +26,6 @@ rune = { workspace = true, default-features = false, features = [
     "virtual-list",
 ] }
 rune-kit = { workspace = true, default-features = false, features = ["studio"] }
+
+[build-dependencies]
+embed-resource = "3.0.12"

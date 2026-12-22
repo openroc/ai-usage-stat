@@ -14,9 +14,41 @@ use ai_usage_core::remote;
 use ai_usage_core::{
     Agent, AgentConfig, Filter, Paths, RemoteMachine, Report, SyncReport, fmt_cost, fmt_tokens,
 };
-use rune::{AppSpec, Cx, El, Latest, TextEdit, Tx, col, el, row, text};
+use rune::{App, AppSpec, Cx, El, Icon, Latest, TextEdit, Titlebar, Tx, col, el, row, text};
 use rune_kit::{
-    BarChart, Button, ButtonVariant, Card, Cell, Field, Kit, LineChart, Table, TableColumn, TextInput,
+    BarChart, Button, ButtonVariant, Card, Cell, Field, IconButton, IconButtonVariant, Kit, LineChart,
+    Table, TableColumn, TextInput,
+};
+
+/// The height of the header, which is also the window's titlebar.
+const HEADER_HEIGHT: f32 = 56.0;
+
+/// The app's icon: the taskbar, the window's title bar and Alt+Tab.
+const APP_ICON: &[u8] = include_bytes!("../assets/icon.png");
+
+/// The glyph of the minimize button: a line near the bottom of the square.
+static MINIMIZE_ICON: Icon = Icon {
+    name: "app-minimize",
+    view: 16.0,
+    body: r#"<path d="M3 12.25H13" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>"#,
+};
+/// The glyph of the maximize button: a square.
+static MAXIMIZE_ICON: Icon = Icon {
+    name: "app-maximize",
+    view: 16.0,
+    body: r#"<rect x="3.25" y="3.25" width="9.5" height="9.5" rx="1.25" stroke="currentColor" stroke-width="1.25"/>"#,
+};
+/// The glyph of the restore button: two squares, one behind the other.
+static RESTORE_ICON: Icon = Icon {
+    name: "app-restore",
+    view: 16.0,
+    body: r#"<rect x="3.25" y="5.75" width="8" height="7" rx="1" stroke="currentColor" stroke-width="1.25"/><path d="M6 5.75V4.5A1.25 1.25 0 0 1 7.25 3.25h4.25A1.25 1.25 0 0 1 12.75 4.5v4.25A1.25 1.25 0 0 1 11.5 10h-1.25" stroke="currentColor" stroke-width="1.25"/>"#,
+};
+/// The glyph of the close button: a cross.
+static CLOSE_ICON: Icon = Icon {
+    name: "app-close",
+    view: 16.0,
+    body: r#"<path d="M4.25 11.75L11.75 4.25" stroke="currentColor"/><path d="M11.75 11.75L4.25 4.25" stroke="currentColor"/>"#,
 };
 
 struct Outcome {
@@ -850,11 +882,12 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
     let header = row()
         .key("header")
         .w_full()
-        .h(56.0)
+        .h(HEADER_HEIGHT)
         .px(20.0)
         .gap(12.0)
         .center_y()
         .fill(kit.c.bg_base)
+        .window_drag()
         .child(text("AI agent usage").font(kit.ty.ui_medium).color(kit.c.text_base))
         .child(
             text(s.status.clone())
@@ -889,7 +922,8 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
                 .on_press(|s: &mut State| s.export(ExportFormat::Csv))
                 .build(&kit)
                 .key("export-csv"),
-        );
+        )
+        .child(window_controls(&kit, cx.is_maximized()));
 
     let sidebar = sidebar(s, &kit);
     let body = if s.form.is_some() {
@@ -1353,6 +1387,37 @@ fn window_button(s: &State, kit: &Kit, label: &'static str, days: Option<i64>) -
         .key(format!("window-{label}"))
 }
 
+/// The window's own buttons: minimize, maximize (or restore) and close.
+fn window_controls(kit: &Kit, maximized: bool) -> El {
+    row()
+        .key("window-controls")
+        .gap(2.0)
+        .child(
+            IconButton::new(&MINIMIZE_ICON)
+                .variant(IconButtonVariant::Ghost)
+                .label("Minimize")
+                .on_press(|_: &mut State, tx: &mut Tx| tx.minimize())
+                .build(kit)
+                .key("minimize"),
+        )
+        .child(
+            IconButton::new(if maximized { &RESTORE_ICON } else { &MAXIMIZE_ICON })
+                .variant(IconButtonVariant::Ghost)
+                .label(if maximized { "Restore" } else { "Maximize" })
+                .on_press(|_: &mut State, tx: &mut Tx| tx.toggle_maximized())
+                .build(kit)
+                .key("maximize"),
+        )
+        .child(
+            IconButton::new(&CLOSE_ICON)
+                .variant(IconButtonVariant::GhostDanger)
+                .label("Close")
+                .on_press(|_: &mut State, tx: &mut Tx| tx.close_window())
+                .build(kit)
+                .key("close"),
+        )
+}
+
 fn kpis(s: &State, kit: &Kit) -> El {
     let t = &s.report.totals;
     let cards = [
@@ -1509,12 +1574,19 @@ fn format_time(ts: i64) -> String {
 }
 
 fn main() {
-    rune::run(AppSpec::<State> {
+    // The icon is set before the window opens, so it is on the window from the
+    // start. A window that cannot show it keeps the default one.
+    let _ = rune::set_app_icon(APP_ICON);
+    App::new(AppSpec::<State> {
         scenes: &[("default", |_| {})],
         setup: Some(setup),
         poll: Some(poll),
         ..AppSpec::new("AI agent usage", (1280.0, 820.0), State::init, view)
-    });
+    })
+    // The window has no frame of its own: the header is the titlebar, and the
+    // window's buttons are drawn in it.
+    .titlebar(Titlebar::new(HEADER_HEIGHT).controls(false))
+    .run();
 }
 
 #[cfg(test)]

@@ -147,6 +147,10 @@ list of machines, the agent toggles and the remote machines, four KPI cards, a
 daily token chart, a top-model chart, and a sortable table of sessions with the
 machine each session ran on.
 
+The window has no frame of its own: the header is the titlebar, and it carries
+the window's own buttons — minimize, maximize and close — at its right end.
+Dragging the header moves the window.
+
 The sidebar lists every machine the cache knows about. "All machines" shows the
 totals of all of them, picking one shows only that machine. The agent list
 follows the machine that is shown: only the agents that have something in the
