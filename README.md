@@ -15,6 +15,8 @@ Nothing leaves the machine. No network calls, no telemetry. The one exception is
 a remote machine you add yourself: its files are then pulled over ssh, on your
 say-so, into a folder you pick.
 
+![The dashboard](screenshots/Screenshot-ai-agent-stat.jpg)
+
 ## Layout
 
 | Crate | What it is |
