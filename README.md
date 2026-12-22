@@ -70,6 +70,8 @@ ai-usage-cli --quiet --json out.json --csv out.csv --records records.csv
 The summary lists records, sessions, models, the token split and the cost split,
 then a breakdown per agent, model, project and day.
 
+![The command line](screenshots/Screenshot-ai-usage-cli.jpg)
+
 ### Other machines
 
 The agents on a remote machine can be counted too, as long as their home
