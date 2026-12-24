@@ -53,10 +53,16 @@ impl Collector for Hermes {
     }
 
     fn read(&self, unit: &SourceUnit) -> Result<Vec<UsageRecord>, String> {
-            // The name of the profile is part of the key, so a session of the main
+        // The name of the profile is part of the key, so a session of the main
         // database and one of a profile can never collide.
         let folder = unit.id.rsplit(['/', '\\']).nth(1).unwrap_or("main");
-        let profile = if folder == "hermes" { "main" } else { folder };
+        // The folder of the home of macOS is a dot folder, so it holds the
+        // main database as well.
+        let profile = if folder == "hermes" || folder == ".hermes" {
+            "main"
+        } else {
+            folder
+        };
 
         let conn = Connection::open_with_flags(&unit.id, OpenFlags::SQLITE_OPEN_READ_ONLY)
             .map_err(|e| format!("hermes: {e}"))?;

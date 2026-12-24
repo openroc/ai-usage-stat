@@ -79,8 +79,14 @@ impl RemoteMachine {
                 let Some(path) = roots.under_home(&template) else {
                     continue;
                 };
-                if !paths.contains(&path) {
-                    paths.push(path);
+                // A database is pulled with the files that sit beside it, so it
+                // comes with the writes that are not in it yet.
+                let mut wanted = vec![path.clone()];
+                wanted.extend(database_companions(&path));
+                for path in wanted {
+                    if !paths.contains(&path) {
+                        paths.push(path);
+                    }
                 }
             }
         }
@@ -603,6 +609,19 @@ fn run_rsync(rsync: &Rsync, args: &[String]) -> Result<(usize, u64), String> {
     Ok((files, bytes))
 }
 
+/// The files that sit beside a database: the log of the writes that are not in
+/// the database yet, and the memory that goes with it.
+///
+/// A database that is read without them may miss what was written last, or may
+/// not open at all.
+fn database_companions(path: &str) -> Vec<String> {
+    let last = path.rsplit('/').next().unwrap_or_default();
+    if !last.contains('.') {
+        return Vec::new();
+    }
+    vec![format!("{path}-wal"), format!("{path}-shm")]
+}
+
 /// The paths in groups that do not overlap, so they can be pulled at the same
 /// time.
 ///
@@ -1058,7 +1077,7 @@ mod tests {
         assert!(command.contains("|| exit 9"));
     }
 
-    /// The pull list of the default configuration holds the folders of the agents.
+    /// The pull list of the default configuration holds the places of the agents.
     #[test]
     fn the_pull_list_holds_the_agent_folders() {
         let machine = RemoteMachine {
@@ -1073,9 +1092,18 @@ mod tests {
         };
         let paths = machine.sync_paths(&AgentConfig::defaults());
         assert!(paths.contains(&".claude/projects".to_string()));
-        assert!(paths.contains(&".local/share/opencode".to_string()));
-        assert!(paths.contains(&".local/share/hermes".to_string()));
-        assert!(paths.contains(&".minimax".to_string()));
+        // A database is asked for by its own name and not with the folder
+        // around it, as that folder can hold gigabytes.
+        assert!(paths.contains(&".local/share/opencode/opencode.db".to_string()));
+        assert!(!paths.contains(&".local/share/opencode".to_string()));
+        // The files that sit beside it come as well.
+        assert!(paths.contains(&".local/share/opencode/opencode.db-wal".to_string()));
+        assert!(paths.contains(&".local/share/opencode/opencode.db-shm".to_string()));
+        // The database of Hermes on macOS and the one of the data folder.
+        assert!(paths.contains(&".hermes/state.db".to_string()));
+        assert!(paths.contains(&".local/share/hermes/state.db".to_string()));
+        assert!(paths.contains(&".minimax/sqlite.db".to_string()));
+        assert!(paths.contains(&".minimax/v2/sqlite/runtime-state.sqlite".to_string()));
         // The roaming folder of Windows is not on the machine that is pulled.
         assert!(!paths.iter().any(|path| path.contains("globalStorage")));
     }

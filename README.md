@@ -250,6 +250,12 @@ the mirror is then read like a home directory: the rows go into the same cache
 under the name of the machine, and the report shows them next to the local
 ones.
 
+A database is pulled by its own name and not with the folder around it, as that
+folder can hold gigabytes that are of no use here: the folder of Hermes on
+macOS is several gigabytes, while its database is a few hundred megabytes. The
+files that sit beside a database — the log of the writes that are not in it yet
+— come with it, so it can be read.
+
 ### Why switching is quick
 
 The numbers of a machine are put together from every record the cache holds for
@@ -331,7 +337,7 @@ the run used.
 | DeepSeek Harness | `~/.dsh/sessions/<project>/<session>/session.v*.jsonl.zstd` |
 | minimax Code | `~/.minimax/v2/sqlite/runtime-state.sqlite` and `~/.minimax/sqlite.db` |
 | Pi | `~/.pi/agent/sessions/<project>/<ts>_<uuid>.jsonl` |
-| Hermes | `%LOCALAPPDATA%\hermes/state.db` and `%LOCALAPPDATA%\hermes\profiles\<profile>\state.db` |
+| Hermes | `%LOCALAPPDATA%\hermes/state.db` and `%LOCALAPPDATA%\hermes\profiles\<profile>\state.db` (on macOS `~/.hermes/state.db` and `~/.hermes/profiles`) |
 | Claude Code | `~/.claude/projects/<project>/<session>.jsonl` |
 | OpenClaude | `~/.openclaude/projects/<project>/<session>.jsonl` |
 | Qwen Code | `~/.qwen/projects/<project>/chats/<session>.jsonl` |
@@ -407,8 +413,9 @@ defaults the first time the program runs, and can be edited by hand:
 * `paths` is where its files are. An agent may have more than one path; each one
   is read. For minimax Code the first path is the database of the newer runtime
   and the second the one of the older runtime; for Hermes the first path is the
-  database and the second the folder that holds the profiles. An entry without
-  paths keeps the ones the agent has by default.
+  database and the second the folder that holds the profiles. The places the
+  agent has by default are always read and the entry adds the other ones, so the
+  same entry finds the files on this machine and on a mirrored one.
 
 An agent the file does not mention is read with the places it has by default, so
 an agent that is added in a later version works without the file being changed.

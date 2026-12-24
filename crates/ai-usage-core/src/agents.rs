@@ -133,20 +133,23 @@ impl AgentConfig {
     /// The agents that are read, with the paths of every entry that names them.
     ///
     /// A file may name the same agent twice. The paths of all the entries that
-    /// name it are read, so nothing the user wrote is lost. An entry without
-    /// paths keeps the ones the agent has by default. An agent the file does
-    /// not mention is read with the ones it has by default.
+    /// name it are read, so nothing the user wrote is lost. The places the
+    /// agent has by default are always read and the entry adds the other ones,
+    /// so the same entry finds the files on this machine and on a mirrored one.
+    /// An agent the file does not mention is read with the ones it has by
+    /// default.
     pub fn enabled_paths(&self) -> Vec<(Agent, Vec<String>)> {
         let mut out: Vec<(Agent, Vec<String>)> = Vec::new();
         for entry in self.enabled() {
             let Some(agent) = Agent::parse(&entry.id) else {
                 continue;
             };
-            let paths = if entry.paths.is_empty() {
-                default_paths(agent)
-            } else {
-                entry.paths.clone()
-            };
+            let mut paths = default_paths(agent);
+            for path in &entry.paths {
+                if !paths.contains(path) {
+                    paths.push(path.clone());
+                }
+            }
             match out.iter_mut().find(|(known, _)| *known == agent) {
                 Some((_, known)) => {
                     for path in paths {
@@ -201,10 +204,14 @@ fn default_paths(agent: Agent) -> Vec<String> {
         Agent::Hermes => vec![
             "%DATA%/hermes/state.db".to_string(),
             "%DATA%/hermes/profiles".to_string(),
-            // macOS keeps its data in the application support folder and not in
-            // the folder of the XDG convention, so it is named as well.
+            // macOS keeps the data of the app in the application support folder,
+            // so it is named as well.
             "~/Library/Application Support/hermes/state.db".to_string(),
             "~/Library/Application Support/hermes/profiles".to_string(),
+            // The Hermes of macOS keeps its database in the folder of its own
+            // home, which holds much more than the database.
+            "~/.hermes/state.db".to_string(),
+            "~/.hermes/profiles".to_string(),
         ],
         Agent::ClaudeCode => one("~/.claude/projects"),
         Agent::OpenClaude => one("~/.openclaude/projects"),
@@ -360,5 +367,26 @@ mod tests {
             .find(|(agent, _)| *agent == Agent::Freehand)
             .expect("freehand");
         assert_eq!(freehand.1, vec!["~/.freehand/sessions".to_string()]);
+    }
+
+    /// The places an agent has by default are read as well, so the same entry
+    /// finds the files on this machine and on a mirrored one.
+    #[test]
+    fn an_entry_adds_to_the_default_places() {
+        let mut config = AgentConfig::defaults();
+        let entry = config
+            .agents
+            .iter_mut()
+            .find(|entry| entry.id == "hermes")
+            .expect("hermes");
+        entry.paths = vec!["D:/work/hermes/state.db".to_string()];
+
+        let paths = config.enabled_paths();
+        let hermes = paths
+            .iter()
+            .find(|(agent, _)| *agent == Agent::Hermes)
+            .expect("hermes");
+        assert!(hermes.1.contains(&"D:/work/hermes/state.db".to_string()));
+        assert!(hermes.1.contains(&"~/.hermes/state.db".to_string()));
     }
 }

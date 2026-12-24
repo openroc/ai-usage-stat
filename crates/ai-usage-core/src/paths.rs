@@ -77,22 +77,17 @@ impl Roots {
     /// roaming folder of Windows) are not there on the machine that is pulled,
     /// so they are left out.
     ///
-    /// A file is named with the folder around it, so that what sits beside it
-    /// is pulled as well.
+    /// A file is named with itself and not with the folder around it: the
+    /// folder of Hermes on macOS holds gigabytes that are of no use here. The
+    /// files that sit beside a database are asked for as well, so it comes with
+    /// the log of the writes that are not in it yet.
     pub fn under_home(&self, template: &str) -> Option<String> {
         let resolved = self.resolve(template);
         let rest = resolved.strip_prefix(&self.home).ok()?;
-        let mut rest = rest.to_string_lossy().replace('\\', "/");
-        rest = rest.trim_start_matches('/').to_string();
+        let rest = rest.to_string_lossy().replace('\\', "/");
+        let rest = rest.trim_start_matches('/').to_string();
         if rest.is_empty() {
             return None;
-        }
-        let last = rest.rsplit('/').next().unwrap_or_default();
-        if last.contains('.') {
-            rest = rest.rsplit_once('/').map(|(dir, _)| dir.to_string()).unwrap_or_default();
-            if rest.is_empty() {
-                return None;
-            }
         }
         Some(rest)
     }
@@ -214,15 +209,15 @@ mod tests {
             roots.under_home("~/.claude/projects").as_deref(),
             Some(".claude/projects")
         );
-        // A file is asked for with the folder around it, so nothing beside it
-        // is left out.
+        // A file is asked for by its own name, and the files that sit beside it
+        // are asked for as well, so nothing that goes with it is left out.
         assert_eq!(
             roots.under_home("~/.local/share/opencode/opencode.db").as_deref(),
-            Some(".local/share/opencode")
+            Some(".local/share/opencode/opencode.db")
         );
         assert_eq!(
             roots.under_home("%DATA%/hermes/state.db").as_deref(),
-            Some(".local/share/hermes")
+            Some(".local/share/hermes/state.db")
         );
         // A path that is not under the home folder is not there.
         assert_eq!(roots.under_home("D:/work/.claude").as_deref(), None);

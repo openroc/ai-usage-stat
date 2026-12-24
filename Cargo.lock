@@ -4,7 +4,7 @@ version = 4
 
 [[package]]
 name = "ai-usage-core"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "chrono",
  "dirs",
@@ -16,7 +16,7 @@ dependencies = [
 
 [[package]]
 name = "ai-usage-stat"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "ai-usage-core",
  "chrono",
