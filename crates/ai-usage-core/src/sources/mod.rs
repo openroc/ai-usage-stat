@@ -7,6 +7,7 @@ pub mod coworker;
 pub mod deveco;
 pub mod dsh;
 pub mod easyclaw;
+pub mod freehand;
 pub mod hermes;
 pub mod kun;
 pub mod marvis;
@@ -137,6 +138,11 @@ pub fn all(paths: &Paths) -> Vec<Box<dyn Collector>> {
             Agent::EasyClaw => {
                 for path in resolved {
                     collectors.push(Box::new(easyclaw::EasyClaw::new(path)));
+                }
+            }
+            Agent::Freehand => {
+                for path in resolved {
+                    collectors.push(Box::new(freehand::Freehand::new(path)));
                 }
             }
         }

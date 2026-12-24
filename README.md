@@ -3,8 +3,8 @@
 Local statistics for the AI coding agents that run on this machine: **OpenCode**,
 **DeepSeek Harness (dsh)**, **minimax Code (mcode)**, **Pi**, **Hermes**,
 **Claude Code**, **OpenClaude**, **Qwen Code**, **QClaw**, **CodeWhale**,
-**Marvis**, **Kun**, **Roo Code**, **Coworker**, **Qoder**, **OMP**, **deveco**
-and **EasyClaw**.
+**Marvis**, **Kun**, **Roo Code**, **Coworker**, **Qoder**, **OMP**, **deveco**,
+**EasyClaw** and **Freehand**.
 
 The agents keep their own usage logs in their own formats. This project reads those
 logs, normalises them into one record shape, caches them in a local SQLite database,
@@ -307,6 +307,12 @@ A few of them write the tokens in a way that has to be taken apart again:
 * **OMP** writes the side jobs of a session, such as the title of the session,
   as separate entries next to the messages. Those are real requests, so they are
   counted as well.
+* **Freehand** writes one `model_call` line per request in the journal of the
+  session, with the tokens it used. The input of a call includes the cached
+  tokens, so the cache read is taken out of the input, and the thinking tokens
+  sit inside the output, so they are taken out of it as well. The provider of a
+  session is the channel it talks to (`openai-chat` here), which no price book
+  knows, so the model is priced on its own and the cost is an estimate.
 
 ## What is not collected
 
@@ -339,6 +345,7 @@ the run used.
 | OMP | `~/.omp/agent/sessions/<project>/<ts>_<uuid>.jsonl` |
 | deveco | `~/.local/share/deveco/deveco.db` |
 | EasyClaw | `~/.easyclaw/agents/main/sessions/<session>.jsonl` |
+| Freehand | `~/.freehand/sessions/<session>/log/journal.jsonl` |
 
 The price books live at `~/.dsh/storages/dsh-context/price-book.v1.json` and
 `%LOCALAPPDATA%\hermes/models_dev_cache.json`.
@@ -402,6 +409,9 @@ defaults the first time the program runs, and can be edited by hand:
   and the second the one of the older runtime; for Hermes the first path is the
   database and the second the folder that holds the profiles. An entry without
   paths keeps the ones the agent has by default.
+
+An agent the file does not mention is read with the places it has by default, so
+an agent that is added in a later version works without the file being changed.
 
 A path is written as it is, or with `~` for the home folder, `%DATA%` for the data
 folder of the machine (`%LOCALAPPDATA%` on Windows, `~/.local/share` on a mirrored

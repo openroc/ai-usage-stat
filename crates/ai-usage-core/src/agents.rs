@@ -116,12 +116,16 @@ impl AgentConfig {
     ///
     /// An agent that is read but has no files still belongs in the report: what
     /// it wrote before stays in the cache and is still worth showing.
+    ///
+    /// An agent the file does not mention is read with the places it has by
+    /// default, so an agent that is added later works without the file being
+    /// touched. An agent that is switched off is not read.
     pub fn enabled_agents(&self) -> Vec<Agent> {
         Agent::ALL
             .into_iter()
-            .filter(|agent| {
-                self.entry(agent.as_str())
-                    .is_some_and(|entry| entry.enabled)
+            .filter(|agent| match self.entry(agent.as_str()) {
+                Some(entry) => entry.enabled,
+                None => true,
             })
             .collect()
     }
@@ -130,7 +134,8 @@ impl AgentConfig {
     ///
     /// A file may name the same agent twice. The paths of all the entries that
     /// name it are read, so nothing the user wrote is lost. An entry without
-    /// paths keeps the ones the agent has by default.
+    /// paths keeps the ones the agent has by default. An agent the file does
+    /// not mention is read with the ones it has by default.
     pub fn enabled_paths(&self) -> Vec<(Agent, Vec<String>)> {
         let mut out: Vec<(Agent, Vec<String>)> = Vec::new();
         for entry in self.enabled() {
@@ -151,6 +156,11 @@ impl AgentConfig {
                     }
                 }
                 None => out.push((agent, paths)),
+            }
+        }
+        for agent in Agent::ALL {
+            if self.entry(agent.as_str()).is_none() {
+                out.push((agent, default_paths(agent)));
             }
         }
         out
@@ -212,6 +222,7 @@ fn default_paths(agent: Agent) -> Vec<String> {
         Agent::Omp => one("~/.omp/agent/sessions"),
         Agent::Deveco => one("~/.local/share/deveco/deveco.db"),
         Agent::EasyClaw => one("~/.easyclaw/agents/main/sessions"),
+        Agent::Freehand => one("~/.freehand/sessions"),
     }
 }
 
@@ -333,5 +344,21 @@ mod tests {
         for (agent, paths) in paths {
             assert!(!paths.is_empty(), "{} has no path", agent.as_str());
         }
+    }
+
+    /// An agent the file does not mention is read with the places it has by
+    /// default, so an agent that is added later works without the file.
+    #[test]
+    fn an_agent_that_is_not_in_the_file_is_read_with_its_default_places() {
+        let mut config = AgentConfig::defaults();
+        config.agents.retain(|entry| entry.id != "freehand");
+
+        assert!(config.enabled_agents().contains(&Agent::Freehand));
+        let paths = config.enabled_paths();
+        let freehand = paths
+            .iter()
+            .find(|(agent, _)| *agent == Agent::Freehand)
+            .expect("freehand");
+        assert_eq!(freehand.1, vec!["~/.freehand/sessions".to_string()]);
     }
 }

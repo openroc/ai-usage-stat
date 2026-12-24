@@ -33,10 +33,11 @@ pub enum Agent {
     Omp,
     Deveco,
     EasyClaw,
+    Freehand,
 }
 
 impl Agent {
-    pub const ALL: [Agent; 18] = [
+    pub const ALL: [Agent; 19] = [
         Agent::OpenCode,
         Agent::Dsh,
         Agent::Mcode,
@@ -55,6 +56,7 @@ impl Agent {
         Agent::Omp,
         Agent::Deveco,
         Agent::EasyClaw,
+        Agent::Freehand,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -77,6 +79,7 @@ impl Agent {
             Agent::Omp => "omp",
             Agent::Deveco => "deveco",
             Agent::EasyClaw => "easyclaw",
+            Agent::Freehand => "freehand",
         }
     }
 
@@ -101,6 +104,7 @@ impl Agent {
             Agent::Omp => "OMP",
             Agent::Deveco => "deveco",
             Agent::EasyClaw => "EasyClaw",
+            Agent::Freehand => "Freehand",
         }
     }
 
